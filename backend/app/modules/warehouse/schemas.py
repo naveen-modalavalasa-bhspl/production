@@ -4957,3 +4957,50 @@ class RepackIn(BaseModel):
     pack_hierarchy_id: int
     target: Annotated[list[PackEntryIn], Field(min_length=1, max_length=12)]
     reason: str | None = Field(default=None, max_length=300)
+
+
+# --- The invoice for acknowledged goods (2026-12-05, `ack_invoice.py`) ------------
+
+class AckInvoiceLine(BaseModel):
+    line_no: int
+    indent_item_id: int
+    item_id: int
+    item_code: str | None = None
+    item_name: str | None = None
+    uom_code: str | None = None
+    hsn_code: str | None = None
+    brand_name: str | None = None
+    variant_name: str | None = None
+    model_name: str | None = None
+    batch_no: str | None = None
+    expiry_date: date | None = None
+    issue_nos: list[str] = []
+    quantity: Decimal
+    rate: Decimal
+    price_source: str
+    price_source_label: str
+    gst_rate: Decimal
+    taxable_amount: Decimal
+    gst_amount: Decimal
+    total_amount: Decimal
+
+
+class AckInvoice(BaseModel):
+    invoice_no: str
+    invoice_date: date
+    acknowledgement_status: str
+    indent_id: int
+    indent_no: str
+    indent_date: date | None = None
+    indent_type: str | None = None
+    seller: dict
+    bill_to: dict
+    ship_to: dict
+    consignment_nos: list[str] = []
+    acknowledged_at: datetime | None = None
+    lines: list[AckInvoiceLine]
+    total_quantity: Decimal
+    subtotal: Decimal
+    gst_total: Decimal
+    grand_total: Decimal
+    unpriced_lines: int = 0

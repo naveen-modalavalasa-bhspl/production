@@ -1685,6 +1685,15 @@ async def _apply_receipt_lines(db: AsyncSession, receipt: m.Receipt,
     # half-applied. See `_assert_po_fulfilment`.
     await _assert_po_fulfilment(db, receipt, lines)
 
+    # The PRICE of every line (2026-12-05). A line the order names is priced by the
+    # order — read here, never trusted from the client, because the despatch-note and
+    # gate-entry doors and a hand-added line all arrived without it and posted stock at
+    # no cost. `_assert_po_fulfilment` above has already tied a hand-added line to its
+    # order line where the item matches. A line no order prices must be priced by hand.
+    po_rates = await _po_line_rates(db, receipt.po_id)
+    price_required = (not at_gate and not inbound_transfer
+                      and receipt.receipt_type not in _UNPRICED_RECEIPT_TYPES)
+
     for index, line in enumerate(lines, start=1):
         item = await _item_snapshot(db, line.item_id)
         received = _d(line.received_qty)
@@ -1840,7 +1849,12 @@ async def _apply_receipt_lines(db: AsyncSession, receipt: m.Receipt,
         rejected = received - accepted
         ordered = _d(line.ordered_qty)
         short = max(ordered - received, ZERO) if ordered > ZERO else ZERO
-        rate = _d(line.rate)
+        po_rate = po_rates.get(int(line.po_item_id)) if line.po_item_id else None
+        rate = po_rate if po_rate else _d(line.rate)
+        if price_required and received > ZERO and rate <= ZERO:
+            raise ValidationError(
+                f"Line {index}: {item.code} has no price on a purchase order — enter "
+                f"its rate (price per {item.uom_code or 'unit'}) before saving.")
 
         if rejected > ZERO and not (line.rejection_reason or "").strip():
             raise ValidationError(
@@ -1893,6 +1907,33 @@ async def _apply_receipt_lines(db: AsyncSession, receipt: m.Receipt,
             receipt.items.remove(row)
     await db.flush()
     _receipt_totals(receipt)
+
+
+#: Receipts whose goods already carry a cost from where they came from — a transfer
+#: or consignment inward re-receives stock the network already valued, and a return
+#: brings back what was issued. Only a purchase / direct receipt must state a price.
+_UNPRICED_RECEIPT_TYPES = frozenset({ReceiptType.TRANSFER.value, ReceiptType.RETURN.value,
+                                     ReceiptType.DISPATCH.value})
+
+
+async def _po_line_rates(db: AsyncSession, po_id: int | None) -> dict[int, Decimal]:
+    """`{po line id: rate}` for the order's priced lines; empty without an order."""
+    if not po_id:
+        return {}
+    from app.modules.procurement.models import POItem
+    rows = (await db.execute(
+        select(POItem.id, POItem.rate).where(POItem.po_id == po_id))).all()
+    return {int(row[0]): _d(row[1]) for row in rows if row[1] is not None and _d(row[1]) > ZERO}
+
+
+def receipt_line_price_gaps(receipt: m.Receipt) -> list[str]:
+    """Lines of a purchase / direct receipt with something received and no price."""
+    if (receipt.transfer_id is not None
+            or receipt.receipt_type in _UNPRICED_RECEIPT_TYPES):
+        return []
+    return [f"line {row.line_no} ({row.item_code or row.item_id})"
+            for row in receipt.items
+            if _d(row.received_qty) > ZERO and _d(row.rate) <= ZERO]
 
 
 async def _receipt_line_combination(db: AsyncSession, item, line,
@@ -2765,6 +2806,11 @@ async def submit_receipt(db: AsyncSession, receipt_id: int, user) -> m.Receipt:
            "submit", "receipt")
     if not receipt.items:
         raise ValidationError("A receipt with no lines has nothing to inspect")
+    gaps = receipt_line_price_gaps(receipt)
+    if gaps:
+        raise ValidationError(
+            "Every item on a Material Inward needs a price. Enter the rate on "
+            + ", ".join(gaps) + " and save before submitting.")
 
     await _name_received_units(db, receipt)
     return await _process_submitted_receipt(db, receipt, user)

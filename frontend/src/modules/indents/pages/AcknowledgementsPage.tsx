@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { CheckCircle2, ListFilter, Truck } from "lucide-react";
+import { CheckCircle2, FileText, ListFilter, Truck } from "lucide-react";
 import {
   Button, Can, Card, EmptyState, ErrorBanner, Input, ResponsiveList, Select,
   type Column,
@@ -16,6 +16,8 @@ import {
   displayStatus, summarise, trackingHandle,
 } from "../components/acknowledgementParts";
 import { DirectIssueAcknowledgements } from "../components/DirectIssueAcknowledgements";
+import { AckInvoiceModal } from "../components/AckInvoiceModal";
+import { hasAcknowledgedGoods } from "../components/ackInvoice";
 import { FILTER_PILL_COUNT_OFF, FILTER_PILL_COUNT_ON, FILTER_PILL_ON } from "../buttonTones";
 
 /**
@@ -49,6 +51,8 @@ export default function AcknowledgementsPage({ indentTypes = INDENT_LIST_TYPES, 
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [onlyActionable, setOnlyActionable] = useState(false);
+  // The invoice being viewed (2026-12-05): an indent with goods signed for.
+  const [invoiceFor, setInvoiceFor] = useState<number | null>(null);
   // Indent deliveries, or material issued to me DIRECT (no indent). Stock Transfer
   // embeds this list for STRs alone, where direct issues have no place.
   // In the URL so Back from a direct issue's receipt lands on this tab again.
@@ -167,13 +171,18 @@ export default function AcknowledgementsPage({ indentTypes = INDENT_LIST_TYPES, 
       header: "",
       // can_acknowledge is the document's answer ("is this line mine to receive");
       // the permission is the login's. Both have to hold.
-      render: (row) => (row.can_acknowledge ? (
-        <Can do="indent.acknowledge">
-          <Button onClick={() => open(row)}>
-            <CheckCircle2 className="h-4 w-4" /> Acknowledge
-          </Button>
-        </Can>
-      ) : null),
+      render: (row) => (
+        <div className="flex flex-wrap justify-end gap-2" onClick={(event) => event.stopPropagation()}>
+          {row.can_acknowledge && (
+            <Can do="indent.acknowledge">
+              <Button onClick={() => open(row)}>
+                <CheckCircle2 className="h-4 w-4" /> Acknowledge
+              </Button>
+            </Can>
+          )}
+          <InvoiceButton row={row} onOpen={setInvoiceFor} />
+        </div>
+      ),
     },
   ];
 
@@ -295,11 +304,28 @@ export default function AcknowledgementsPage({ indentTypes = INDENT_LIST_TYPES, 
                 </Button>
               </Can>
             )}
+            <div onClick={(event) => event.stopPropagation()}>
+              <InvoiceButton row={row} onOpen={setInvoiceFor} />
+            </div>
           </div>
         )}
       />
       </>}
+      <AckInvoiceModal indentId={invoiceFor} onClose={() => setInvoiceFor(null)} />
     </div>
+  );
+}
+
+/** Generate invoice — only once goods are acknowledged (in part or in full), and only
+ *  for a login granted `indent.invoice` on Settings > Roles. The server checks both. */
+function InvoiceButton({ row, onOpen }: { row: Acknowledgement; onOpen: (id: number) => void }) {
+  if (!hasAcknowledgedGoods(row)) return null;
+  return (
+    <Can do="indent.invoice">
+      <Button variant="subtle" onClick={() => onOpen(row.indent_id)}>
+        <FileText className="h-4 w-4" /> Invoice
+      </Button>
+    </Can>
   );
 }
 

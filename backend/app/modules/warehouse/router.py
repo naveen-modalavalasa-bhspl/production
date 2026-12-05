@@ -40,7 +40,9 @@ from app.modules.warehouse import box_codes
 from app.modules.warehouse import issue_labels as doc_labels
 from app.modules.warehouse import packing as wh_packing
 from app.modules.warehouse import audit_writeoff
+from app.modules.warehouse import ack_invoice
 from app.platform.rbac.permissions import STOCK_ADJUST
+from app.platform.rbac.permissions import INDENT_INVOICE
 from app.platform.rbac.permissions import (
     STOCK_EDIT_APPROVE, STOCK_EDIT_CREATE, STOCK_EDIT_VIEW,
     STOCK_PROJECT_HOLD_MANAGE, STOCK_PROJECT_HOLD_OVERRIDE, STOCK_PROJECT_HOLD_VIEW,
@@ -1610,6 +1612,23 @@ async def my_acknowledgements(search: str | None = None, status: str | None = No
     return await service.acknowledgements_for_requester(
         db, user, search=search, status=status, only_actionable=only_actionable,
         indent_types=indent_type)
+
+
+# The invoice for what a site has acknowledged, in part or in full (2026-12-05).
+# Read off the documents, never stored; gated on its own grant so the button is an
+# admin's choice per role (Settings > Roles).
+@router.get("/acknowledgements/{indent_id}/invoice", response_model=s.AckInvoice)
+async def acknowledgement_invoice(indent_id: int, db: AsyncSession = Depends(get_db),
+                                  user=Depends(require_permission(INDENT_INVOICE))):
+    return await ack_invoice.build_invoice(db, indent_id)
+
+
+@router.get("/acknowledgements/{indent_id}/invoice.pdf")
+async def acknowledgement_invoice_pdf(indent_id: int, db: AsyncSession = Depends(get_db),
+                                      user=Depends(require_permission(INDENT_INVOICE))):
+    invoice = await ack_invoice.build_invoice(db, indent_id)
+    return Response(content=ack_invoice.invoice_pdf(invoice), media_type="application/pdf",
+                    headers=ack_invoice.download_headers(invoice))
 
 
 # The reasons a delivered quantity can be turned away for, with the words the screen

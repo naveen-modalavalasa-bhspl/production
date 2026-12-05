@@ -86,7 +86,7 @@ async def test_material_inward_takes_a_typed_purchase_order_number(db, client, m
         "grn_date": "2026-07-30",
         "po_no": "PO/2026-27/00042",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 5}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 5}],
     }
     r = await client.post("/api/warehouse/receipts", json=body, headers=headers)
     assert r.status_code == 201, r.text
@@ -103,7 +103,7 @@ async def test_material_inward_uploads_a_document(db, client, make_user, login):
         "receipt_type": "GATE_ENTRY",
         "grn_date": "2026-07-30",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 5}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 5}],
     }, headers=headers)
     assert created.status_code == 201, created.text
     receipt_id = created.json()["id"]
@@ -155,7 +155,7 @@ async def test_submitting_a_receipt_raises_its_inspection(db, client, make_user,
         "receipt_type": "PURCHASE",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 4, "accepted_qty": 4}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 4, "accepted_qty": 4}],
     }, headers=headers)
     assert created.status_code == 201, created.text
 
@@ -188,7 +188,7 @@ async def test_serials_are_optional_at_the_gate_and_mandatory_on_the_grn(
         "receipt_type": "GATE_ENTRY",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 3}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 3}],
     }
     created = await client.post("/api/warehouse/receipts", json=gate, headers=headers)
     assert created.status_code == 201, created.text
@@ -197,14 +197,14 @@ async def test_serials_are_optional_at_the_gate_and_mandatory_on_the_grn(
 
     partial = await client.put(f"/api/warehouse/receipts/{receipt_id}", json={
         **gate,
-        "items": [{"item_id": item.id, "received_qty": 3, "serial_numbers": ["SN-1"]}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 3, "serial_numbers": ["SN-1"]}],
     }, headers=headers)
     assert partial.status_code == 200, partial.text
     assert partial.json()["items"][0]["serial_numbers"] == ["SN-1"]
 
     too_many = await client.put(f"/api/warehouse/receipts/{receipt_id}", json={
         **gate,
-        "items": [{"item_id": item.id, "received_qty": 1,
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 1,
                    "serial_numbers": ["SN-1", "SN-2"]}],
     }, headers=headers)
     assert too_many.status_code == 422, too_many.text
@@ -213,13 +213,13 @@ async def test_serials_are_optional_at_the_gate_and_mandatory_on_the_grn(
     grn = {**gate, "receipt_type": "PURCHASE"}
     short = await client.put(f"/api/warehouse/receipts/{receipt_id}", json={
         **grn,
-        "items": [{"item_id": item.id, "received_qty": 3, "serial_numbers": ["SN-1"]}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 3, "serial_numbers": ["SN-1"]}],
     }, headers=headers)
     assert short.status_code == 200, short.text
 
     full = await client.put(f"/api/warehouse/receipts/{receipt_id}", json={
         **grn,
-        "items": [{"item_id": item.id, "received_qty": 3,
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 3,
                    "serial_numbers": ["SN-1", "SN-2", "SN-3"]}],
     }, headers=headers)
     assert full.status_code == 200, full.text
@@ -247,7 +247,7 @@ async def test_a_gate_entry_is_minted_serials_on_submit(
         "receipt_type": "GATE_ENTRY",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 2, "serial_numbers": ["SN-A"]}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 2, "serial_numbers": ["SN-A"]}],
     }, headers=headers)
     assert created.status_code == 201, created.text
 
@@ -277,7 +277,7 @@ async def test_cancelling_an_inspection_reopens_its_receipt(db, client, make_use
         "receipt_type": "PURCHASE",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 6}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 6}],
     }, headers=headers)
     receipt_id = created.json()["id"]
     submitted = await client.post(f"/api/warehouse/receipts/{receipt_id}/submit", headers=headers)
@@ -299,7 +299,7 @@ async def test_cancelling_an_inspection_reopens_its_receipt(db, client, make_use
         "receipt_type": "PURCHASE",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 5}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 5}],
     }, headers=headers)
     assert fixed.status_code == 200, fixed.text
 
@@ -321,8 +321,8 @@ async def test_cancelling_leaves_a_receipt_whose_stock_moved_alone(db, client, m
         "receipt_type": "PURCHASE",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": plain.id, "received_qty": 3},
-                  {"item_id": qc_item.id, "received_qty": 2}],
+        "items": [{"item_id": plain.id, "rate": 10, "received_qty": 3},
+                  {"item_id": qc_item.id, "rate": 10, "received_qty": 2}],
     }, headers=headers)
     receipt_id = created.json()["id"]
     await client.post(f"/api/warehouse/receipts/{receipt_id}/submit", headers=headers)
@@ -355,7 +355,7 @@ async def test_completing_an_inspection_raises_a_putaway_task(db, client, make_u
         "receipt_type": "PURCHASE",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 4}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 4}],
     }, headers=headers)
     assert created.status_code == 201, created.text
     submitted = await client.post(f"/api/warehouse/receipts/{created.json()['id']}/submit",
@@ -425,7 +425,7 @@ async def test_putaway_stamps_a_lot_number_from_the_storage_path(
         "receipt_type": "PURCHASE",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 5}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 5}],
     }, headers=headers)
     assert created.status_code == 201, created.text
     submitted = await client.post(f"/api/warehouse/receipts/{created.json()['id']}/submit",
@@ -473,7 +473,7 @@ async def test_a_putaway_can_be_raised_by_hand_but_never_twice(
         "receipt_type": "PURCHASE",
         "grn_date": "2026-07-31",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 4}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 4}],
     }, headers=headers)
     assert created.status_code == 201, created.text
     receipt_id = created.json()["id"]
@@ -551,7 +551,7 @@ async def test_gate_register_keeps_converted_entries(db, client, make_user, logi
         "receipt_type": "GATE_ENTRY",
         "grn_date": "2026-07-30",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 5}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 5}],
     }, headers=headers)
     assert created.status_code == 201, created.text
     receipt_id = created.json()["id"]
@@ -613,8 +613,8 @@ async def _submitted_split_grn(client, headers, wh, qc_item, plain):
         "receipt_type": "PURCHASE",
         "grn_date": "2026-09-21",
         "warehouse_id": wh.id,
-        "items": [{"item_id": qc_item.id, "received_qty": 3},
-                  {"item_id": plain.id, "received_qty": 50}],
+        "items": [{"item_id": qc_item.id, "rate": 10, "received_qty": 3},
+                  {"item_id": plain.id, "rate": 10, "received_qty": 50}],
     }, headers=headers)
     assert created.status_code == 201, created.text
     receipt_id = created.json()["id"]

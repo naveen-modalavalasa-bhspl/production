@@ -961,6 +961,45 @@ export default function ReceiptForm({ mode }: { mode: "GATE_ENTRY" | "PURCHASE" 
   });
 
   /**
+   * The order's price for a line (2026-12-05). A line the order names is priced BY the
+   * order — the server overwrites the rate with it on save (`_po_line_rates`) — so the
+   * screen shows that price and does not offer to type another. Matched by PO line,
+   * else by item, the same tie `_assert_po_fulfilment` makes for a hand-added line.
+   */
+  const poRateOf = useMemo(() => {
+    const all = poState ? [...poState.lines, ...(poState.settled_lines ?? [])] : [];
+    const byLine = new Map(all.map((p) => [p.po_item_id, num(p.rate)]));
+    const byItem = new Map<number, number>();
+    all.forEach((p) => { if (num(p.rate) > 0 && !byItem.has(p.item_id)) byItem.set(p.item_id, num(p.rate)); });
+    return (line: { po_item_id?: number | null; item_id?: number | null }): number | null => {
+      if (!form.po_id) return null;
+      const viaLine = line.po_item_id ? byLine.get(line.po_item_id) ?? 0 : 0;
+      const rate = viaLine > 0 ? viaLine : (line.item_id ? byItem.get(line.item_id) ?? 0 : 0);
+      return rate > 0 ? rate : null;
+    };
+  }, [poState, form.po_id]);
+
+  /** A purchase / direct receipt must state a price on every line it receives. Goods
+   *  arriving on a transfer, consignment or return carry their cost already. */
+  const priceRequired = isGrn && !["DISPATCH", "TRANSFER", "RETURN"].includes(form.receipt_type);
+
+  // Every PO line DISPLAYS its order's price, whichever door filled it (gate entry,
+  // despatch note, hand-added): copied onto the line so the totals agree with the save.
+  useEffect(() => {
+    if (locked || !poState) return;
+    setForm((f) => {
+      let changed = false;
+      const items = f.items.map((l) => {
+        const rate = poRateOf(l);
+        if (rate == null || num(l.rate) === rate) return l;
+        changed = true;
+        return { ...l, rate: rate2(rate) };
+      });
+      return changed ? { ...f, items } : f;
+    });
+  }, [poState, poRateOf, locked, form.items.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
    * What is wrong with each line, said on the line BEFORE Save — the same two rules
    * the save enforces, so the press never gets as far as the server's refusal:
    *
@@ -1039,8 +1078,18 @@ export default function ReceiptForm({ mode }: { mode: "GATE_ENTRY" | "PURCHASE" 
         taken.set(pid, running);
       });
     }
+    // A line no order prices must be priced by hand (mirrors `_apply_receipt_lines`).
+    if (priceRequired) {
+      form.items.forEach((l, i) => {
+        if (!l.item_id || problems.has(i) || num(l.received_qty) <= 0) return;
+        if (poRateOf(l) == null && num(l.rate) <= 0) {
+          problems.set(i, `${l.item_code ?? "This item"} has no price on a purchase order — `
+            + `enter its rate before saving.`);
+        }
+      });
+    }
     return { lineProblems: problems, duplicateOrigins: origins };
-  }, [form.items, form.po_id, form.po_no, poState, isGrn, packOptions.data]);
+  }, [form.items, form.po_id, form.po_no, poState, isGrn, packOptions.data, priceRequired, poRateOf]);
 
   const problemMessage = (() => {
     const [index, message] = lineProblems.entries().next().value ?? [];
@@ -1416,16 +1465,35 @@ export default function ReceiptForm({ mode }: { mode: "GATE_ENTRY" | "PURCHASE" 
       header: "Rate",
       numeric: true,
       width: "min-w-[10rem] w-40",
-      hideOnNarrow: true,
-      render: (l, i) => (
-        <QtyInput
-          ariaLabel={`Rate, line ${i + 1}`}
-          value={l.rate ?? 0}
-          decimals={2}
-          disabled={locked}
-          onChange={(v) => patchLine(i, { rate: rate2(v) })}
-        />
-      ),
+      render: (l, i) => {
+        const poRate = poRateOf(l);
+        if (poRate != null) {
+          // The order's price, fixed: the save takes it from the PO whatever is sent.
+          return (
+            <div className="text-right" title="Price taken from the purchase order">
+              <div className="tabular-nums font-semibold">{fmtMoney(poRate)}</div>
+              <div className="text-[11px] text-muted">From PO</div>
+            </div>
+          );
+        }
+        const missing = priceRequired && !locked && num(l.received_qty) > 0 && num(l.rate) <= 0;
+        return (
+          <div>
+            <QtyInput
+              ariaLabel={`Rate, line ${i + 1}`}
+              value={l.rate ?? 0}
+              decimals={2}
+              disabled={locked}
+              onChange={(v) => patchLine(i, { rate: rate2(v) })}
+            />
+            {priceRequired && !locked && (
+              <div className={`text-[11px] ${missing ? "font-semibold text-bad" : "text-muted"}`}>
+                {missing ? "Rate required" : "Not on a PO — required"}
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       // Serials and IMEIs together, one row per unit in the popup (2026-10-21). They

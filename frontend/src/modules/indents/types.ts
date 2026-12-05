@@ -635,3 +635,50 @@ export interface StockTransferAck extends DirectIssueAck {
   from_warehouse_name?: string | null;
   to_warehouse_name?: string | null;
 }
+
+/** One row of the invoice for acknowledged goods (2026-12-05): a brand + batch split of
+ *  one indent line, priced off the batch (`price_source` says where the price came from). */
+export interface AckInvoiceLine {
+  line_no: number;
+  indent_item_id: number;
+  item_id: number;
+  item_code?: string | null;
+  item_name?: string | null;
+  uom_code?: string | null;
+  hsn_code?: string | null;
+  brand_name?: string | null;
+  variant_name?: string | null;
+  model_name?: string | null;
+  batch_no?: string | null;
+  expiry_date?: string | null;
+  issue_nos: string[];
+  quantity: number | string;
+  rate: number | string;
+  price_source: string;
+  price_source_label: string;
+  gst_rate: number | string;
+  taxable_amount: number | string;
+  gst_amount: number | string;
+  total_amount: number | string;
+}
+
+export interface AckInvoice {
+  invoice_no: string;
+  invoice_date: string;
+  /** FULL once every line is signed for to its approved quantity, else PARTIAL. */
+  acknowledgement_status: "FULL" | "PARTIAL";
+  indent_id: number;
+  indent_no: string;
+  indent_date?: string | null;
+  seller: Record<string, string | null>;
+  bill_to: Record<string, string | null>;
+  ship_to: Record<string, string | null>;
+  consignment_nos: string[];
+  acknowledged_at?: string | null;
+  lines: AckInvoiceLine[];
+  total_quantity: number | string;
+  subtotal: number | string;
+  gst_total: number | string;
+  grand_total: number | string;
+  unpriced_lines: number;
+}

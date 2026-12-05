@@ -29,6 +29,10 @@ APPROVAL_TRAIL_VIEW_ALL = "approval.trail.view_all"
 # service also checks the actor raised the indent, because this is the one step nobody
 # else can perform on their behalf.
 INDENT_ACKNOWLEDGE = "indent.acknowledge"
+# Generating (viewing and downloading) the invoice for goods a site has acknowledged,
+# in part or in full (2026-12-05). A new capability: granted on Settings > Roles,
+# never inherited, so the button appears only where an admin ticks it.
+INDENT_INVOICE = "indent.invoice"
 # Seeing requests you neither raised nor approved, because you have to FILL them.
 # Inventory and the warehouse work the fulfilment queue; nobody else has a reason to
 # read another department's indent. Split out of stock.view/mr.view, which every one
@@ -363,6 +367,8 @@ ALL_PERMISSIONS: list[Perm] = [
          "Read every stage of an approval trail"),
     Perm(INDENT_ACKNOWLEDGE, "indents", "indent", "acknowledge",
          "Acknowledge receipt of indent goods"),
+    Perm(INDENT_INVOICE, "indents", "indent", "invoice",
+         "Generate the invoice for acknowledged goods"),
     Perm(INDENT_VIEW_FULFILMENT, "indents", "indent", "view_fulfilment",
          "View approved indents awaiting fulfilment, raised by anyone"),
     Perm(PO_VIEW, "procurement", "po", "view", "View purchase orders"),

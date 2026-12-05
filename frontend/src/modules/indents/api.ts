@@ -6,6 +6,7 @@ import type { CompanyProfile } from "./companyProfile";
 import type { Paginated, Option } from "@/shared/types";
 import type { ReturnTarget } from "@/modules/approvals/types";
 import type {
+  AckInvoice,
   Acknowledgement, AcknowledgeLine, ActivityRow, DirectIssueAck, StockTransferAck,
   BomChoice, BomChoiceItem, FulfilmentStep, Indent, IndentCreate, IndentListRow, IndentJourney,
   IndentNotification, IndentStats, IndentUpdate, RaiserTracking, ReceiptAttachment,
@@ -356,6 +357,15 @@ export const indentApi = {
       .get(`/api/indents/${id}/receipt-attachments/${attachmentId}/download`, {
         responseType: "blob",
       })
+      .then((r) => r.data as Blob),
+
+  // The invoice for acknowledged goods (2026-12-05): the data for the on-screen view,
+  // and the plain PDF. Both refuse until something on the indent is signed for.
+  ackInvoice: (indentId: number) =>
+    api.get<AckInvoice>(`/api/warehouse/acknowledgements/${indentId}/invoice`)
+      .then((r) => r.data),
+  ackInvoicePdf: (indentId: number) =>
+    api.get(`/api/warehouse/acknowledgements/${indentId}/invoice.pdf`, { responseType: "blob" })
       .then((r) => r.data as Blob),
 
   deleteReceiptAttachment: (attachmentId: number) =>

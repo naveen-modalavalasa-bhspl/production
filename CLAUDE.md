@@ -229,6 +229,26 @@ check; and `create_mr_from_shortfall` deduplicates per indent **line**, not per 
 — per indent was enough while a shortage was raised once, and rounds of serving mean a
 later shortage on the same indent is a different shortage that was being dropped.
 
+### Every GRN line has a price; acknowledged goods can be invoiced (2026-12-05)
+
+- **GRN price** (`warehouse.service._apply_receipt_lines`, `_po_line_rates`): a line the
+  PO names is priced BY the PO on the server, whatever the client sent — the despatch
+  note, gate-entry and hand-added doors all used to arrive without it.
+  `_assert_po_fulfilment` ties a hand-added line to its PO line first, so it is priced
+  too. A purchase/direct line no order prices must carry a rate > 0, refused on save
+  and again on submit (`receipt_line_price_gaps`). Not asked: a gate entry (`at_gate`)
+  and transfer / consignment / return inwards (`_UNPRICED_RECEIPT_TYPES`). Screen:
+  `ReceiptForm` shows the PO price locked ("From PO") and flags a missing one before Save.
+- **Invoice** (`warehouse/ack_invoice.py`, `GET /api/warehouse/acknowledgements/{indent}/
+  invoice` and `/invoice.pdf`, permission `indent.invoice` — fail-closed, ticked per role).
+  Nothing is stored: it bills `ind_indent_items.received_qty` only, refused until > 0,
+  spread over the posted issue lines that served each indent line (acknowledged issues
+  first) so it splits by brand and batch, priced batch rate → GRN line rate → issue
+  rate → ledger cost → item purchase price (the basis is printed per row), GST off the
+  HSN code. The PDF uses the house style of `procurement/vendor_documents.py`. Screens:
+  Invoice button on the Acknowledgements list and detail page (`AckInvoiceModal`).
+  Tests: `warehouse/tests/test_grn_price_and_ack_invoice.py`, `indents/tests/ackInvoice.test.ts`.
+
 ### An STR names its SOURCE; each approver's scope decides the act (2026-11-04)
 
 - **Source is required on an STR** (`ind_indents.source_warehouse_id` + name/code

@@ -13,8 +13,10 @@ import {
 } from "lucide-react";
 import { tripProgressText, tripStopLabel } from "../components/tripLeg";
 import {
-  Button, Card, EmptyState, ErrorBanner, Input, PageHeader, SharedAttachmentViewer,
+  Button, Can, Card, EmptyState, ErrorBanner, Input, PageHeader, SharedAttachmentViewer,
 } from "@/shared/components";
+import { AckInvoiceModal } from "../components/AckInvoiceModal";
+import { hasAcknowledgedGoods } from "../components/ackInvoice";
 import { alerts } from "@/modules/alerts";
 import {
   PackChips, PackQty, baseOf, packsIn, shrinkWithin, usePackOptions, type PackEntry,
@@ -379,6 +381,8 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
   accountScope: ReturnType<typeof useIndentAccountScope>;
   qc: QueryClient;
 }) {
+  // The invoice for what is already signed for (2026-12-05).
+  const [invoiceOpen, setInvoiceOpen] = useState(false);
   // What was ACCEPTED, per item per package. It starts at everything sent; what is not
   // received is, by definition, returned - there is no third "missing" bucket.
   const [received, setReceived] = useState<Record<string, string>>(() =>
@@ -689,7 +693,19 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
 
   return (
     <div className="space-y-4">
-      <PageHeader title={row.indent_no} back={{ to: backTo, label: backLabel }} />
+      <PageHeader
+        title={row.indent_no}
+        back={{ to: backTo, label: backLabel }}
+        actions={kind === "indent" && hasAcknowledgedGoods(row) ? (
+          <Can do="indent.invoice">
+            <Button variant="subtle" onClick={() => setInvoiceOpen(true)}>
+              <FileText className="h-4 w-4" /> Invoice
+            </Button>
+          </Can>
+        ) : undefined}
+      />
+      <AckInvoiceModal indentId={invoiceOpen ? row.indent_id : null}
+                       onClose={() => setInvoiceOpen(false)} />
 
       <ErrorBanner error={confirm.error ?? upload.error ?? remove.error} />
 

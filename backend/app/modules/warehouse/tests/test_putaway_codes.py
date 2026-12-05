@@ -31,7 +31,7 @@ async def _put_away(client, headers, *, warehouse_id, item_id, bin_id, qty):
         "receipt_type": "PURCHASE",
         "grn_date": "2026-09-03",
         "warehouse_id": warehouse_id,
-        "items": [{"item_id": item_id, "received_qty": qty}],
+        "items": [{"item_id": item_id, "rate": 10, "received_qty": qty}],
     }, headers=headers)
     assert created.status_code == 201, created.text
     submitted = await client.post(
@@ -201,7 +201,7 @@ async def test_an_unfinished_putaway_says_why_it_has_nothing_to_print(
         "receipt_type": "PURCHASE",
         "grn_date": "2026-09-03",
         "warehouse_id": wh.id,
-        "items": [{"item_id": item.id, "received_qty": 4}],
+        "items": [{"item_id": item.id, "rate": 10, "received_qty": 4}],
     }, headers=headers)
     await client.post(f"/api/warehouse/receipts/{created.json()['id']}/submit",
                       headers=headers)

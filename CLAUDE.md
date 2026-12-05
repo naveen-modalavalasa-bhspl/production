@@ -244,7 +244,7 @@ later shortage on the same indent is a different shortage that was being dropped
   Nothing is stored: it bills `ind_indent_items.received_qty` only, refused until > 0,
   spread over the posted issue lines that served each indent line (acknowledged issues
   first) so it splits by brand and batch, priced batch rate → GRN line rate → issue
-  rate → ledger cost → item purchase price (the basis is printed per row), GST off the
+  rate → ledger cost → item purchase price (the basis is shown on screen, not in the PDF), GST off the
   HSN code. The PDF uses the house style of `procurement/vendor_documents.py`. Screens:
   Invoice button on the Acknowledgements list and detail page (`AckInvoiceModal`).
   Tests: `warehouse/tests/test_grn_price_and_ack_invoice.py`, `indents/tests/ackInvoice.test.ts`.

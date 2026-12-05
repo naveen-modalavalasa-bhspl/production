@@ -14,7 +14,7 @@ documents that already say what happened, so it can never disagree with them.
 - **The price is always stated** (`_price`): the batch's own purchase rate, else the
   rate on the GRN line that created the batch, else the issue line's rate, else the
   rate the stock ledger costed the issue at, else the item's purchase price. The source
-  is printed beside every row so a reader knows which it was.
+  is served with every row and shown on screen; the PDF leaves it out.
 - **GST** is read off the item's HSN code (`mst_hsn_codes.gst_rate`), never copied.
 
 The PDF wears the same house style as the PO and RFQ copies (`procurement/
@@ -457,7 +457,7 @@ def invoice_pdf(inv: dict) -> bytes:
         story += [Paragraph("DOCUMENT PARTICULARS", section), fact_table, Spacer(1, 5 * mm)]
 
     columns = ["#", "Item", "HSN", "Brand / Variant / Model", "Batch", "Qty", "Rate",
-               "Price basis", "Taxable", "GST %", "GST", "Amount"]
+               "Taxable", "GST %", "GST", "Amount"]
     data = [[Paragraph(c, head_cell) for c in columns]]
     for r in inv["lines"]:
         combo = " / ".join(filter(None, (r.get("brand_name"), r.get("variant_name"),
@@ -472,14 +472,14 @@ def invoice_pdf(inv: dict) -> bytes:
             Paragraph(batch, cell),
             Paragraph(f"{_qty(r['quantity'])} {_t(r.get('uom_code')) if r.get('uom_code') else ''}",
                       cell),
-            Paragraph(_amt(r["rate"]), cell), Paragraph(_t(r["price_source_label"]), cell),
+            Paragraph(_amt(r["rate"]), cell),
             Paragraph(_amt(r["taxable_amount"]), cell), Paragraph(_qty(r["gst_rate"]), cell),
             Paragraph(_amt(r["gst_amount"]), cell), Paragraph(_amt(r["total_amount"]), cell),
         ])
     data.append([Paragraph(v, cell_bold) for v in (
-        "", "TOTAL", "", "", "", _qty(inv["total_quantity"]), "", "",
+        "", "TOTAL", "", "", "", _qty(inv["total_quantity"]), "",
         _amt(inv["subtotal"]), "", _amt(inv["gst_total"]), _amt(inv["grand_total"]))])
-    fractions = [3, 19, 7, 12, 11, 8, 8, 8, 10, 5, 8, 11]
+    fractions = [3, 22, 7, 14, 12, 9, 8, 10, 5, 8, 11]
     scale = width / sum(fractions)
     items = Table(data, repeatRows=1, colWidths=[f * scale for f in fractions])
     items.setStyle(TableStyle([

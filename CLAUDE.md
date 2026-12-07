@@ -538,6 +538,18 @@ The picker is scoped to one pick's own batch and bin (it always was) and now SAY
 because a correctly short list reads as missing stock otherwise. Parity is checked per
 PICK: ten units over two bins with all ten codes on the first used to look complete.
 
+### Copy a material issue; the issue type is a dropdown (2026-12-07)
+
+**Copy** (list row icon and the issue page header, `issue.create`) opens
+`material-issues/new?copy=<id>`: the header card (organisation, project / department,
+year) is copied from the source and stays editable; Issue details (type, warehouse,
+department, destination, issued-to) start EMPTY; lines carry item, brand / variant / model
+and quantity only — no batch, location, codes, packs or indent line — and two picks of one
+item come back as one line (`warehouse/issueCopy.ts`, tested). The card's defaults wait for
+the copy (`ready`), so they never overwrite it. Choosing the From warehouse on a direct
+issue now KEEPS its lines and drops only their picks (it used to clear them). The issue
+type is `IssueTypeSelect`, a plain dropdown over the same four modes (was tiles).
+
 ### Material issues: floor pieces, holds, and one indent never issued twice (2026-10-07)
 
 **A floor split numbers its children off the parent** — `…/WHI0013-001`, `-002` — via

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Accordion, AccordionItem } from "@heroui/react";
-import { ArrowLeft, Info, Lock, MapPin, FileText, ChevronRight, ChevronDown, Tag } from "lucide-react";
+import { ArrowLeft, Copy, Info, Lock, MapPin, FileText, ChevronRight, ChevronDown, Tag } from "lucide-react";
 import { SplitFamilyCard } from "../components/SplitFamilyCard";
 import { MetaCard, MetaRow, Section } from "../components/DocumentMeta";
 import { Lookup } from "../components/Lookup";
@@ -53,7 +53,8 @@ import { TONE_APPROVE, TONE_BLUE, TONE_REJECT, TONE_SUBMIT } from "@/shared/comp
 import { codesNeeded, comboKeyOf, sourcesFor } from "../issueSplits";
 import { PackagePickerModal } from "../components/PackagePickerModal";
 import { DocLabelsDialog } from "../components/DocLabelsDialog";
-import { IssueTypeTiles, type IssueMode } from "../components/IssueTypeTiles";
+import { IssueTypeSelect, type IssueMode } from "../components/IssueTypeTiles";
+import { copiedIssueLines } from "../issueCopy";
 import { LockedDestination, StoContextCard } from "../components/StoContextCard";
 
 /**
@@ -341,6 +342,30 @@ export default function MaterialIssueForm({ direction = "OUT", basePath }: {
     queryFn: () => issueApprovalHistory(Number(id)),
     enabled: editing,
   });
+
+  // "Copy" on a saved issue (2026-12-07): a NEW issue carrying the source's organisation,
+  // project / department and year, and its items with their quantities. Nothing in
+  // Issue details is copied — warehouse, destination, issued-to and type are chosen
+  // afresh — and no batch, location or code: those were the source's shelf.
+  const copyId = Number(searchParams.get("copy") || 0);
+  const copySource = useQuery({
+    queryKey: ["wh-issue", String(copyId)],
+    queryFn: () => getIssue(copyId),
+    enabled: !editing && direction === "OUT" && copyId > 0,
+  });
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const source = copySource.data;
+    if (!source || copied) return;
+    if (source.organization_id) setScope(docNumberValueFrom(source));
+    setForm((current) => ({
+      ...current,
+      project_id: source.organization_id ? (source.project_id ?? null) : current.project_id,
+      remarks: "",
+      items: copiedIssueLines(source.items ?? []),
+    }));
+    setCopied(true);
+  }, [copySource.data, copied]);
 
   const pickingSource = useQuery({
     queryKey: ["wh-picking-issue-source", pickingSourceId],
@@ -1452,6 +1477,14 @@ export default function MaterialIssueForm({ direction = "OUT", basePath }: {
             <Button variant="ghost" onClick={() => nav(listPath)}>
               <ArrowLeft className="h-4 w-4" /> Back
             </Button>
+            {editing && direction === "OUT" && doc && (
+              <Can do="issue.create">
+                <Button variant="subtle" onClick={() => nav(`${listPath}/new?copy=${doc.id}`)}
+                        title="Start a new issue with these items and quantities">
+                  <Copy className="h-4 w-4" /> Copy
+                </Button>
+              </Can>
+            )}
             {!locked && (
               <Can do="issue.create">
                 {/* Refused here rather than by the server, because the server can
@@ -1699,11 +1732,19 @@ export default function MaterialIssueForm({ direction = "OUT", basePath }: {
         </MetaCard>
       )}
 
+      {!editing && copyId > 0 && copySource.data && (
+        <div className="mb-4 rounded-lg border border-info/30 bg-info-bg px-3 py-2 text-sm text-info">
+          Copied from <span className="font-mono font-semibold">{copySource.data.issue_no}</span>:
+          {" "}{form.items.length} item{form.items.length === 1 ? "" : "s"} with their quantities.
+          Choose the issue type and the details below, then pick the batch and location for each line.
+        </div>
+      )}
+      <ErrorBanner error={copySource.error} />
       {direction === "OUT" && !olderScope && (linkedScope || !form.indent_id) && (
         <div className="mb-5">
           <DocumentNumberCard
             docType="WH_ISSUE" value={scope} exclusive
-            ready={!editing && !linkedScope}
+            ready={!editing && !linkedScope && (!copyId || copied || copySource.isError)}
             locks={scopeLocks}
             source={linkedScope ? { label: linkedScope } : null}
             savedNumber={editing ? doc?.issue_no ?? null : null}
@@ -1723,7 +1764,7 @@ export default function MaterialIssueForm({ direction = "OUT", basePath }: {
         {direction === "OUT" && (
           <div className="mb-4">
             <span className="mb-1.5 block text-sm font-medium text-body">Issue type</span>
-            <IssueTypeTiles value={mode} onChange={chooseMode} disabled={editing || locked} />
+            <IssueTypeSelect value={mode} onChange={chooseMode} disabled={editing || locked} />
           </div>
         )}
         {mode === "STO" && !editing && pickedSto && (
@@ -1767,7 +1808,14 @@ export default function MaterialIssueForm({ direction = "OUT", basePath }: {
             <Lookup name="warehouses" load={warehouseOptions} value={form.warehouse_id || ""}
                     isDisabled={locked || !!form.picking_id || direction === "IN"}
                     onChange={(v, option) => {
-                      setForm({ ...form, warehouse_id: Number(v) || 0, items: [] });
+                      // A direct issue keeps its items and quantities (a copy is filled
+                      // before the warehouse is picked); only the picks belonged to the
+                      // old shelf. Anything served from a document starts again.
+                      setForm({
+                        ...form, warehouse_id: Number(v) || 0,
+                        items: !form.indent_id && !form.picking_id && mode === "DIRECT"
+                          ? copiedIssueLines(form.items) : [],
+                      });
                       if (destPoint && destPoint.warehouse_id === Number(v)) choosePoint(null);
                       setIsBinManaged((option as any)?.is_bin_managed ?? true);
                     }}

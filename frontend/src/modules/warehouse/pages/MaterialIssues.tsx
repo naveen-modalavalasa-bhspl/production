@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Chip } from "@heroui/react";
-import { Forward, FileText, CheckCircle } from "lucide-react";
+import { Forward, FileText, CheckCircle, Copy } from "lucide-react";
 import {
   Button, Can, ConfirmModal, SourceRef, SourceRefLine, StatusPill,
   type Column, type SourceRefCandidate,
@@ -179,7 +179,7 @@ export default function MaterialIssues({
     {
       key: "actions",
       header: "",
-      className: "w-24 text-right",
+      className: "w-32 text-right",
       render: (r) => (
         <div className="flex justify-end gap-1">
           {canInspect(r) && (
@@ -208,6 +208,22 @@ export default function MaterialIssues({
           >
             <FileText className="h-4 w-4" />
           </button>
+          {direction === "OUT" && (
+            <Can do="issue.create">
+              <button
+                type="button"
+                aria-label={`Copy ${r.issue_no || "Draft"}`}
+                title="Copy into a new issue (items and quantities)"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-neutral-100 hover:text-ink"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  nav(`new?copy=${r.id}`);
+                }}
+              >
+                <Copy className="h-4 w-4" />
+              </button>
+            </Can>
+          )}
         </div>
       ),
     },

@@ -696,7 +696,7 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
       <PageHeader
         title={row.indent_no}
         back={{ to: backTo, label: backLabel }}
-        actions={kind === "indent" && hasAcknowledgedGoods(row) ? (
+        actions={(kind === "indent" || row.status === "ACKNOWLEDGED") && hasAcknowledgedGoods(row) ? (
           <Can do="indent.invoice">
             <Button variant="subtle" onClick={() => setInvoiceOpen(true)}>
               <FileText className="h-4 w-4" /> Invoice
@@ -704,7 +704,7 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
           </Can>
         ) : undefined}
       />
-      <AckInvoiceModal indentId={invoiceOpen ? row.indent_id : null}
+      <AckInvoiceModal indentId={invoiceOpen ? row.indent_id : null} kind={kind}
                        onClose={() => setInvoiceOpen(false)} />
 
       <ErrorBanner error={confirm.error ?? upload.error ?? remove.error} />

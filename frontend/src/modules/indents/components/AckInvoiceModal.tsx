@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import { Button, ErrorBanner } from "@/shared/components";
 import { errorMessage } from "@/shared/api/errors";
 import { indentApi } from "../api";
-import type { AckInvoice, AckInvoiceLine } from "../types";
+import type { AckInvoice, AckInvoiceKind, AckInvoiceLine } from "../types";
 import { comboText, invoiceFileName, money, qty } from "./ackInvoice";
 
 /**
@@ -17,13 +17,15 @@ import { comboText, invoiceFileName, money, qty } from "./ackInvoice";
  * each line, its price and where that price came from, GST off the HSN code. The
  * Download button fetches the same invoice as a plain PDF.
  */
-export function AckInvoiceModal({ indentId, onClose }: {
+export function AckInvoiceModal({ indentId, onClose, kind = "indent" }: {
+  /** The indent id — or, with `kind="issue"`, the direct issue's id. */
   indentId: number | null;
   onClose: () => void;
+  kind?: AckInvoiceKind;
 }) {
   const invoice = useQuery({
-    queryKey: ["ack-invoice", indentId],
-    queryFn: () => indentApi.ackInvoice(indentId as number),
+    queryKey: ["ack-invoice", kind, indentId],
+    queryFn: () => indentApi.ackInvoice(indentId as number, kind),
     enabled: indentId != null,
   });
   const [downloading, setDownloading] = useState(false);
@@ -33,7 +35,7 @@ export function AckInvoiceModal({ indentId, onClose }: {
     setDownloading(true);
     setDownloadError(null);
     try {
-      const blob = await indentApi.ackInvoicePdf(inv.indent_id);
+      const blob = await indentApi.ackInvoicePdf(inv.indent_id, kind);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -61,7 +63,7 @@ export function AckInvoiceModal({ indentId, onClose }: {
               {inv && (
                 <span className="text-xs font-normal text-muted">
                   {inv.acknowledgement_status === "FULL" ? "Fully" : "Partly"} acknowledged
-                  {" · "}Indent {inv.indent_no} · {inv.invoice_date}
+                  {" · "}{inv.document_kind === "ISSUE" ? "Issue" : "Indent"} {inv.indent_no} · {inv.invoice_date}
                 </span>
               )}
             </ModalHeader>
@@ -111,7 +113,7 @@ function InvoiceBody({ inv }: { inv: AckInvoice }) {
         <Party title="Bill to" rows={[
           ["", bill.name], ["GSTIN", bill.gstin], ["Project", bill.project],
           ["Department", bill.department], ["Office", bill.office],
-          ["Requested by", bill.requested_by],
+          [inv.document_kind === "ISSUE" ? "Issued to" : "Requested by", bill.requested_by],
         ]} />
         <Party title="Ship to" rows={[
           ["", ship.name], ["", ship.address], ["Contact", ship.contact_person],

@@ -248,6 +248,12 @@ later shortage on the same indent is a different shortage that was being dropped
   HSN code. The PDF uses the house style of `procurement/vendor_documents.py`. Screens:
   Invoice button on the Acknowledgements list and detail page (`AckInvoiceModal`).
   Tests: `warehouse/tests/test_grn_price_and_ack_invoice.py`, `indents/tests/ackInvoice.test.ts`.
+- **Direct issues** (no indent, 2026-12-07): `ack_invoice.build_issue_invoice`,
+  `GET /api/warehouse/acknowledgements/direct-issues/{issue}/invoice` (+ `.pdf`), same
+  permission. Offered once the issue is ACKNOWLEDGED; bills what the receiver ACCEPTED per
+  line — read off the acknowledgement's audit row (`received`), since an issue line has no
+  received column — else what was sent. Button on the Direct issues tab and the issue's
+  receipt page (`AckInvoiceModal kind="issue"`).
 
 ### An STR names its SOURCE; each approver's scope decides the act (2026-11-04)
 

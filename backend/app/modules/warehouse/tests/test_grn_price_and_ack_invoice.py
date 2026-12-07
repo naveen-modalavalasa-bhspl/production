@@ -236,3 +236,82 @@ async def test_the_invoice_needs_its_own_grant_and_downloads_a_pdf(
     assert pdf.headers["content-type"] == "application/pdf"
     assert pdf.content.startswith(b"%PDF")
     assert 'filename="INV-IND-0042.pdf"' in pdf.headers["content-disposition"]
+
+
+# --- Direct issue (no indent) ----------------------------------------------------
+
+async def _direct_issue(db, wh, item, *, status="ACKNOWLEDGED", counted=None):
+    from app.platform.settings.models import AuditLog
+
+    b1 = m.Batch(batch_no="D1", item_id=item.id, rate=Decimal("2.00"))
+    db.add(b1)
+    await db.flush()
+    issue = m.MaterialIssue(issue_no="WHI0099", issue_date=date(2026, 12, 1),
+                            warehouse_id=wh.id, warehouse_name=wh.name,
+                            department_name="Pharmacy", issued_to_name="R Rao",
+                            status=status, is_stock_posted=True,
+                            acknowledged_at=utcnow() if status == "ACKNOWLEDGED" else None)
+    db.add(issue)
+    await db.flush()
+    line = m.MaterialIssueLine(issue_id=issue.id, line_no=1, item_id=item.id,
+                               item_code=item.code, item_name=item.name, batch_id=b1.id,
+                               batch_no="D1", requested_qty=10, issued_qty=10,
+                               brand_id=1, brand_name="Cipla")
+    db.add(line)
+    await db.flush()
+    if counted is not None:
+        db.add(AuditLog(entity_type="out_issues", entity_id=issue.id, action="UPDATE",
+                        changed_fields={"received": {"from": None,
+                                                     "to": {str(line.id): counted}}}))
+    await db.commit()
+    return issue
+
+
+async def test_a_direct_issue_bills_what_its_receiver_accepted(db):
+    wh, item, _, _ = await _world(db)
+    issue = await _direct_issue(db, wh, item, counted=7)
+
+    inv = await ack_invoice.build_issue_invoice(db, issue.id)
+    assert inv["document_kind"] == "ISSUE"
+    assert inv["invoice_no"] == "INV-WHI0099"
+    assert inv["acknowledgement_status"] == "PARTIAL"
+    [row] = inv["lines"]
+    assert (row["brand_name"], row["batch_no"], row["quantity"], row["rate"]) == \
+        ("Cipla", "D1", Decimal("7"), Decimal("2.00"))
+    assert inv["subtotal"] == Decimal("14.00")
+    assert inv["gst_total"] == Decimal("1.68")
+    assert inv["bill_to"]["requested_by"] == "R Rao"
+
+
+async def test_a_direct_issue_signed_without_a_count_bills_what_was_sent(db):
+    wh, item, _, _ = await _world(db)
+    issue = await _direct_issue(db, wh, item)
+    inv = await ack_invoice.build_issue_invoice(db, issue.id)
+    assert inv["acknowledgement_status"] == "FULL"
+    assert inv["total_quantity"] == Decimal("10")
+
+
+async def test_no_invoice_for_a_direct_issue_not_yet_signed(db, client, make_user, login):
+    wh, item, _, _ = await _world(db)
+    issue = await _direct_issue(db, wh, item, status="DISPATCHED")
+    await make_user(username="accounts", permissions=[INDENT_INVOICE])
+    headers = await login("accounts", "pw")
+    r = await client.get(
+        f"/api/warehouse/acknowledgements/direct-issues/{issue.id}/invoice", headers=headers)
+    assert r.status_code == 422 and "acknowledged" in r.text
+
+
+async def test_the_direct_issue_invoice_needs_its_grant_and_downloads(
+        db, client, make_user, login):
+    wh, item, _, _ = await _world(db)
+    issue = await _direct_issue(db, wh, item, counted=10)
+    await make_user(employee_id=1, username="viewer", permissions=[INDENT_VIEW])
+    await make_user(employee_id=2, username="accounts", permissions=[INDENT_INVOICE])
+    base = f"/api/warehouse/acknowledgements/direct-issues/{issue.id}"
+    viewer = await login("viewer", "pw")
+    assert (await client.get(f"{base}/invoice", headers=viewer)).status_code == 403
+    accounts = await login("accounts", "pw")
+    pdf = await client.get(f"{base}/invoice.pdf", headers=accounts)
+    assert pdf.status_code == 200, pdf.text
+    assert pdf.content.startswith(b"%PDF")
+    assert 'filename="INV-WHI0099.pdf"' in pdf.headers["content-disposition"]

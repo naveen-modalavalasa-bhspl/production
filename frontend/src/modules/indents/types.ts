@@ -662,6 +662,9 @@ export interface AckInvoiceLine {
   total_amount: number | string;
 }
 
+/** What an invoice is raised against: an indent, or a direct issue (no indent). */
+export type AckInvoiceKind = "indent" | "issue";
+
 export interface AckInvoice {
   invoice_no: string;
   invoice_date: string;
@@ -670,6 +673,8 @@ export interface AckInvoice {
   indent_id: number;
   indent_no: string;
   indent_date?: string | null;
+  /** INDENT, or ISSUE for a direct issue — whose number then rides in indent_no. */
+  document_kind?: "INDENT" | "ISSUE";
   seller: Record<string, string | null>;
   bill_to: Record<string, string | null>;
   ship_to: Record<string, string | null>;

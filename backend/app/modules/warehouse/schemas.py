@@ -4993,6 +4993,7 @@ class AckInvoice(BaseModel):
     indent_no: str
     indent_date: date | None = None
     indent_type: str | None = None
+    document_kind: str = "INDENT"  # INDENT | ISSUE
     seller: dict
     bill_to: dict
     ship_to: dict

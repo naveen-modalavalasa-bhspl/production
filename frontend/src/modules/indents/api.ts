@@ -7,6 +7,7 @@ import type { Paginated, Option } from "@/shared/types";
 import type { ReturnTarget } from "@/modules/approvals/types";
 import type {
   AckInvoice,
+  AckInvoiceKind,
   Acknowledgement, AcknowledgeLine, ActivityRow, DirectIssueAck, StockTransferAck,
   BomChoice, BomChoiceItem, FulfilmentStep, Indent, IndentCreate, IndentListRow, IndentJourney,
   IndentNotification, IndentStats, IndentUpdate, RaiserTracking, ReceiptAttachment,
@@ -168,6 +169,13 @@ async function allMasterRows<T>(
     ),
   );
   return [first.items, ...remaining].flat();
+}
+
+/** Where an acknowledged-goods invoice is served: an indent, or a direct issue. */
+function ackInvoiceBase(id: number, kind: AckInvoiceKind): string {
+  return kind === "issue"
+    ? `/api/warehouse/acknowledgements/direct-issues/${id}`
+    : `/api/warehouse/acknowledgements/${id}`;
 }
 
 export const indentApi = {
@@ -361,11 +369,11 @@ export const indentApi = {
 
   // The invoice for acknowledged goods (2026-12-05): the data for the on-screen view,
   // and the plain PDF. Both refuse until something on the indent is signed for.
-  ackInvoice: (indentId: number) =>
-    api.get<AckInvoice>(`/api/warehouse/acknowledgements/${indentId}/invoice`)
-      .then((r) => r.data),
-  ackInvoicePdf: (indentId: number) =>
-    api.get(`/api/warehouse/acknowledgements/${indentId}/invoice.pdf`, { responseType: "blob" })
+  // A direct issue (no indent) has its own pair under /direct-issues/{issue_id}.
+  ackInvoice: (id: number, kind: AckInvoiceKind = "indent") =>
+    api.get<AckInvoice>(`${ackInvoiceBase(id, kind)}/invoice`).then((r) => r.data),
+  ackInvoicePdf: (id: number, kind: AckInvoiceKind = "indent") =>
+    api.get(`${ackInvoiceBase(id, kind)}/invoice.pdf`, { responseType: "blob" })
       .then((r) => r.data as Blob),
 
   deleteReceiptAttachment: (attachmentId: number) =>

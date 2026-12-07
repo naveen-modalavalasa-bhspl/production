@@ -35,7 +35,7 @@ from sqlalchemy.orm import selectinload
 from app.core.exceptions import NotFoundError, ValidationError
 from app.modules.warehouse import models as m
 from app.modules.warehouse.enums import (
-    SINGLE_ISSUE_REF_TYPES, UNSERVED_ISSUE_STATUSES, IssueStatus,
+    SINGLE_ISSUE_REF_TYPES, UNSERVED_ISSUE_STATUSES, DispatchStatus, IssueStatus,
 )
 from app.shared.models.master import HsnCode, Item
 from app.shared.models.warehouse import Warehouse
@@ -120,6 +120,55 @@ async def _company(db: AsyncSession):
         return CompanySettings()
 
 
+async def _items_and_hsn(db: AsyncSession, item_ids: set[int]):
+    """The item rows, and a lookup giving each item's HSN code and GST rate."""
+    items = {row.id: row for row in (await db.execute(
+        select(Item).where(Item.id.in_(item_ids)))).scalars().all()} if item_ids else {}
+    hsn_ids = {i.hsn_id for i in items.values() if getattr(i, "hsn_id", None)}
+    hsn_codes = {i.hsn_code for i in items.values() if getattr(i, "hsn_code", None)}
+    hsn_rows = list((await db.execute(select(HsnCode).where(or_(
+        HsnCode.id.in_(hsn_ids or {0}), HsnCode.code.in_(hsn_codes or {""}))))).scalars().all())
+    hsn_by_id = {h.id: h for h in hsn_rows}
+    hsn_by_code = {h.code: h for h in hsn_rows}
+
+    def _hsn(item):
+        if item is None:
+            return None, ZERO
+        row = hsn_by_id.get(getattr(item, "hsn_id", None)) or hsn_by_code.get(
+            getattr(item, "hsn_code", None))
+        return (getattr(item, "hsn_code", None) or (row.code if row else None),
+                _d(row.gst_rate) if row else ZERO)
+
+    return items, _hsn
+
+
+def _priced_lines(rows) -> tuple[list[dict], Decimal, Decimal]:
+    """Number the rows and work out taxable value, GST and amount on each."""
+    out_lines = []
+    subtotal = tax_total = ZERO
+    for index, row in enumerate(rows, start=1):
+        taxable = _money(row["quantity"] * row["rate"])
+        tax = _money(taxable * row["gst_rate"] / Decimal(100))
+        subtotal += taxable
+        tax_total += tax
+        out_lines.append({**row, "line_no": index, "taxable_amount": taxable,
+                          "gst_amount": tax, "total_amount": taxable + tax})
+    return out_lines, subtotal, tax_total
+
+
+def _seller(company, from_wh, fallback_name) -> dict:
+    return {
+        "name": company.legal_name or company.name,
+        "trade_name": company.name,
+        "gstin": company.gstin,
+        "address": company.address,
+        "phone": company.phone,
+        "email": company.email,
+        "dispatched_from": from_wh.name if from_wh else fallback_name,
+        "dispatched_from_address": from_wh.address if from_wh else None,
+    }
+
+
 async def build_invoice(db: AsyncSession, indent_id: int) -> dict:
     """The invoice for one indent, as data. Refused until something is acknowledged."""
     from app.modules.indents.models import Indent
@@ -146,23 +195,7 @@ async def build_invoice(db: AsyncSession, indent_id: int) -> dict:
         .order_by(m.MaterialIssue.id))).scalars().all())
     issues.sort(key=lambda i: (i.status != IssueStatus.ACKNOWLEDGED.value, i.id))
 
-    item_ids = {line.item_id for line in lines}
-    items = {row.id: row for row in (await db.execute(
-        select(Item).where(Item.id.in_(item_ids)))).scalars().all()} if item_ids else {}
-    hsn_ids = {i.hsn_id for i in items.values() if getattr(i, "hsn_id", None)}
-    hsn_codes = {i.hsn_code for i in items.values() if getattr(i, "hsn_code", None)}
-    hsn_rows = list((await db.execute(select(HsnCode).where(or_(
-        HsnCode.id.in_(hsn_ids or {0}), HsnCode.code.in_(hsn_codes or {""}))))).scalars().all())
-    hsn_by_id = {h.id: h for h in hsn_rows}
-    hsn_by_code = {h.code: h for h in hsn_rows}
-
-    def _hsn(item):
-        if item is None:
-            return None, ZERO
-        row = hsn_by_id.get(getattr(item, "hsn_id", None)) or hsn_by_code.get(
-            getattr(item, "hsn_code", None))
-        return (getattr(item, "hsn_code", None) or (row.code if row else None),
-                _d(row.gst_rate) if row else ZERO)
+    items, _hsn = await _items_and_hsn(db, {line.item_id for line in lines})
 
     # Picks available to each indent line: (issue, issue line, how much it can bill).
     picks_by_line: dict[int, list] = {line.id: [] for line in lines}
@@ -238,15 +271,7 @@ async def build_invoice(db: AsyncSession, indent_id: int) -> dict:
             # item's own price, so the invoice never omits acknowledged goods.
             await _add(line, remaining)
 
-    out_lines = []
-    subtotal = tax_total = ZERO
-    for index, row in enumerate(rows.values(), start=1):
-        taxable = _money(row["quantity"] * row["rate"])
-        tax = _money(taxable * row["gst_rate"] / Decimal(100))
-        subtotal += taxable
-        tax_total += tax
-        out_lines.append({**row, "line_no": index, "taxable_amount": taxable,
-                          "gst_amount": tax, "total_amount": taxable + tax})
+    out_lines, subtotal, tax_total = _priced_lines(rows.values())
 
     # Acknowledged-for status: full when every line is signed for to its approved qty.
     def _owed(line) -> Decimal:
@@ -290,17 +315,8 @@ async def build_invoice(db: AsyncSession, indent_id: int) -> dict:
         "indent_no": indent.indent_no,
         "indent_date": indent.indent_date,
         "indent_type": indent.indent_type,
-        "seller": {
-            "name": company.legal_name or company.name,
-            "trade_name": company.name,
-            "gstin": company.gstin,
-            "address": company.address,
-            "phone": company.phone,
-            "email": company.email,
-            "dispatched_from": (from_wh.name if from_wh else
-                                (issues[0].warehouse_name if issues else None)),
-            "dispatched_from_address": from_wh.address if from_wh else None,
-        },
+        "document_kind": "INDENT",
+        "seller": _seller(company, from_wh, issues[0].warehouse_name if issues else None),
         "bill_to": {
             "name": org_name or company.legal_name or company.name,
             "gstin": company.gstin,
@@ -316,6 +332,155 @@ async def build_invoice(db: AsyncSession, indent_id: int) -> dict:
             "address": ((last.delivery_address if last else None)
                         or (ship_wh.address if ship_wh else None)),
             "contact_person": last.contact_person if last else None,
+            "contact_phone": last.contact_phone if last else None,
+        },
+        "consignment_nos": [d.dispatch_no for d in dispatches],
+        "acknowledged_at": last_ack,
+        "lines": out_lines,
+        "total_quantity": sum((r["quantity"] for r in out_lines), ZERO),
+        "subtotal": subtotal,
+        "gst_total": tax_total,
+        "grand_total": subtotal + tax_total,
+        "unpriced_lines": sum(1 for r in out_lines if r["price_source"] == "NONE"),
+    }
+
+
+async def _accepted_on_direct_issue(db: AsyncSession, issue) -> dict[int, Decimal]:
+    """What the receiver ACCEPTED on each line of a signed direct issue.
+
+    An issue line has no received column: `acknowledge_direct_issue` writes the count
+    onto its audit row (`received`, line id -> quantity). The latest such row is the
+    answer. A direct issue signed some other way (a consignment acknowledged as a
+    whole, or before the count was recorded) is billed at what was sent.
+    """
+    from app.platform.settings.models import AuditLog
+
+    sent = {line.id: _d(line.issued_qty) - _d(line.returned_qty) for line in issue.items}
+    for changed in (await db.execute(
+            select(AuditLog.changed_fields)
+            .where(AuditLog.entity_type == "out_issues", AuditLog.entity_id == issue.id)
+            .order_by(AuditLog.id.desc()))).scalars().all():
+        received = ((changed or {}).get("received") or {}).get("to") \
+            if isinstance((changed or {}).get("received"), dict) else None
+        if isinstance(received, dict) and received:
+            counted = {}
+            for key, qty in received.items():
+                try:
+                    line_id = int(key)
+                except (TypeError, ValueError):
+                    continue
+                if line_id in sent:
+                    counted[line_id] = min(_d(qty), sent[line_id])
+            return counted
+    return {line_id: qty for line_id, qty in sent.items() if qty > ZERO}
+
+
+async def build_issue_invoice(db: AsyncSession, issue_id: int) -> dict:
+    """The invoice for a DIRECT issue (no indent) its receiver has acknowledged.
+
+    Same rules as the indent invoice: only what was signed for is billed, each line
+    keeps its own batch and brand, and every row is priced through `_price`.
+    """
+    issue = (await db.execute(
+        select(m.MaterialIssue).options(selectinload(m.MaterialIssue.items))
+        .where(m.MaterialIssue.id == issue_id))).scalars().first()
+    if issue is None:
+        raise NotFoundError(f"Issue {issue_id} not found")
+    if issue.indent_id is not None:
+        raise ValidationError(
+            f"{issue.issue_no} was issued against {issue.indent_no or 'an indent'} — "
+            "its invoice is on that indent's acknowledgement.")
+    accepted = (await _accepted_on_direct_issue(db, issue)
+                if issue.status == IssueStatus.ACKNOWLEDGED.value else {})
+    if not issue.is_stock_posted or sum(accepted.values(), ZERO) <= ZERO:
+        raise ValidationError(
+            f"Nothing on {issue.issue_no} has been acknowledged yet — the invoice is "
+            "available once the receiver signs for the goods.")
+
+    lines = [line for line in issue.items if accepted.get(line.id, ZERO) > ZERO]
+    items, _hsn = await _items_and_hsn(db, {line.item_id for line in lines})
+    cache: dict = {}
+    rows: "OrderedDict[tuple, dict]" = OrderedDict()
+    for line in lines:
+        item = items.get(line.item_id)
+        rate, rate_source = await _price(
+            db, cache, item_id=line.item_id, batch_id=line.batch_id,
+            batch_no=line.batch_no, issue_id=issue.id, issue_rate=line.rate,
+            item_price=getattr(item, "purchase_price", None))
+        hsn, gst_rate = _hsn(item)
+        brand, variant, model = (getattr(line, "brand_name", None),
+                                 getattr(line, "variant_name", None),
+                                 getattr(line, "model_name", None))
+        key = (line.item_id, brand or "", variant or "", model or "",
+               (line.batch_no or "").strip(), rate)
+        row = rows.get(key)
+        if row is None:
+            row = rows[key] = {
+                "indent_item_id": line.id, "item_id": line.item_id,
+                "item_code": line.item_code, "item_name": line.item_name,
+                "uom_code": line.uom_code or getattr(item, "uom_code", None),
+                "hsn_code": hsn, "brand_name": brand, "variant_name": variant,
+                "model_name": model, "batch_no": line.batch_no,
+                "expiry_date": line.expiry_date, "issue_nos": [issue.issue_no],
+                "quantity": ZERO, "rate": rate, "price_source": rate_source,
+                "price_source_label": PRICE_SOURCES[rate_source], "gst_rate": gst_rate,
+            }
+        row["quantity"] += accepted[line.id]
+    out_lines, subtotal, tax_total = _priced_lines(rows.values())
+
+    full = all(accepted.get(line.id, ZERO) >= _d(line.issued_qty) - _d(line.returned_qty)
+               for line in issue.items if _d(line.issued_qty) - _d(line.returned_qty) > ZERO)
+
+    dispatches = list((await db.execute(
+        select(m.Dispatch).where(or_(
+            and_(m.Dispatch.ref_type.in_(SINGLE_ISSUE_REF_TYPES),
+                 m.Dispatch.ref_id == issue.id),
+            select(m.DispatchSource.id).where(
+                m.DispatchSource.dispatch_id == m.Dispatch.id,
+                m.DispatchSource.issue_id == issue.id).exists(),
+        ), m.Dispatch.status != DispatchStatus.CANCELLED.value)
+        .order_by(m.Dispatch.id))).scalars().all())
+    last = dispatches[-1] if dispatches else None
+    ack_times = [t for t in [issue.acknowledged_at, *(d.acknowledged_at for d in dispatches)] if t]
+    last_ack = max(ack_times) if ack_times else None
+    invoice_date = last_ack.date() if isinstance(last_ack, datetime) else date.today()
+
+    ship_wh_id = ((last.to_warehouse_id if last else None)
+                  or getattr(issue, "destination_warehouse_id", None))
+    ship_wh = await db.get(Warehouse, ship_wh_id) if ship_wh_id else None
+    from_wh = await db.get(Warehouse, issue.warehouse_id) if issue.warehouse_id else None
+    company = await _company(db)
+
+    return {
+        "invoice_no": f"INV-{issue.issue_no}",
+        "invoice_date": invoice_date,
+        "acknowledgement_status": "FULL" if full else "PARTIAL",
+        # The acknowledgement screens carry a direct issue in the indent's fields.
+        "indent_id": issue.id,
+        "indent_no": issue.issue_no,
+        "indent_date": issue.issue_date,
+        "indent_type": issue.issue_type,
+        "document_kind": "ISSUE",
+        "seller": _seller(company, from_wh, issue.warehouse_name),
+        "bill_to": {
+            "name": (getattr(issue, "organization_name", None)
+                     or company.legal_name or company.name),
+            "gstin": company.gstin,
+            "project": issue.project_name,
+            "department": (getattr(issue, "org_department_name", None)
+                           or issue.department_name),
+            "office": None,
+            "requested_by": issue.issued_to_name,
+            "requested_by_code": None,
+        },
+        "ship_to": {
+            "name": (ship_wh.name if ship_wh else
+                     (last.to_warehouse_name if last else None)
+                     or getattr(issue, "destination_warehouse_name", None)
+                     or issue.issued_to_name),
+            "address": ((last.delivery_address if last else None)
+                        or (ship_wh.address if ship_wh else None)),
+            "contact_person": (last.contact_person if last else None) or issue.issued_to_name,
             "contact_phone": last.contact_phone if last else None,
         },
         "consignment_nos": [d.dispatch_no for d in dispatches],
@@ -435,7 +600,9 @@ def invoice_pdf(inv: dict) -> bytes:
         party("Bill to", [("", bill.get("name")), ("GSTIN", bill.get("gstin")),
                           ("Project", bill.get("project")),
                           ("Department", bill.get("department")),
-                          ("Office", bill.get("office")), ("Requested by", requested)]),
+                          ("Office", bill.get("office")),
+                          ("Issued to" if inv.get("document_kind") == "ISSUE"
+                           else "Requested by", requested)]),
         party("Ship to", [("", ship.get("name")), ("", ship.get("address")),
                           ("Contact", ship.get("contact_person")),
                           ("Phone", ship.get("contact_phone"))]),
@@ -444,7 +611,8 @@ def invoice_pdf(inv: dict) -> bytes:
                                  ("LINEAFTER", (0, 0), (1, 0), 0.5, house.LINE), *padded]))
     story += [parties, Spacer(1, 5 * mm)]
 
-    facts = [("Indent no", inv["indent_no"]), ("Indent date", inv.get("indent_date")),
+    doc_word = "Issue" if inv.get("document_kind") == "ISSUE" else "Indent"
+    facts = [(f"{doc_word} no", inv["indent_no"]), (f"{doc_word} date", inv.get("indent_date")),
              ("Consignment(s)", ", ".join(inv.get("consignment_nos") or []) or None)]
     fact_rows = [[Paragraph(name.upper(), label), Paragraph(_t(value), cell_bold)]
                  for name, value in facts if value not in (None, "")]

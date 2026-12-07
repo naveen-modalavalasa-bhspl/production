@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, ListFilter, Package } from "lucide-react";
+import { CheckCircle2, FileText, ListFilter, Package } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import {
-  Button, Card, EmptyState, ErrorBanner, Input, ResponsiveList,
+  Button, Can, Card, EmptyState, ErrorBanner, Input, ResponsiveList,
   StatusPill, type Column,
 } from "@/shared/components";
+import { AckInvoiceModal } from "./AckInvoiceModal";
 import { useAuth } from "@/shared/auth/AuthContext";
 import { indentApi } from "../api";
 import type { DirectIssueAck } from "../types";
@@ -28,6 +29,17 @@ export function DirectIssueAcknowledgements() {
   // Same pair the endpoint accepts; the server decides whose issue it is.
   const { can } = useAuth();
   const mayAck = can("indent.acknowledge") || can("stock.transfer.receive");
+  // The invoice for a direct issue its receiver has signed for (2026-12-07).
+  const [invoiceFor, setInvoiceFor] = useState<number | null>(null);
+  const invoiceButton = (row: DirectIssueAck) => (row.status === "ACKNOWLEDGED" ? (
+    <Can do="indent.invoice">
+      <span onClick={(event) => event.stopPropagation()}>
+        <Button variant="subtle" onClick={() => setInvoiceFor(row.issue_id)}>
+          <FileText className="h-4 w-4" /> Invoice
+        </Button>
+      </span>
+    </Can>
+  ) : null);
 
   const params = { search: search.trim() || undefined, only_actionable: onlyActionable || undefined };
   const issues = useQuery({
@@ -97,10 +109,15 @@ export function DirectIssueAcknowledgements() {
             <CheckCircle2 className="h-4 w-4" /> Acknowledge
           </Button>
         </>
-      ) : row.acknowledged_at ? (
-        <span className="text-[11px] text-muted">
-          {row.acknowledged_by_name ?? "Acknowledged"} · {row.acknowledged_at.slice(0, 10)}
-        </span>
+      ) : row.acknowledged_at || row.status === "ACKNOWLEDGED" ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {row.acknowledged_at && (
+            <span className="text-[11px] text-muted">
+              {row.acknowledged_by_name ?? "Acknowledged"} · {row.acknowledged_at.slice(0, 10)}
+            </span>
+          )}
+          {invoiceButton(row)}
+        </div>
       ) : null),
     },
   ];
@@ -155,6 +172,7 @@ export function DirectIssueAcknowledgements() {
               <StatusPill status={row.status} />
             </div>
             {consignment(row)}
+            {invoiceButton(row)}
             {row.can_acknowledge && mayAck && (
               <>
                 <Button onClick={() => open(row)}>
@@ -166,6 +184,7 @@ export function DirectIssueAcknowledgements() {
         )}
       />
 
+      <AckInvoiceModal indentId={invoiceFor} kind="issue" onClose={() => setInvoiceFor(null)} />
     </div>
   );
 }

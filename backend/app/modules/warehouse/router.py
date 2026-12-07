@@ -1631,6 +1631,21 @@ async def acknowledgement_invoice_pdf(indent_id: int, db: AsyncSession = Depends
                     headers=ack_invoice.download_headers(invoice))
 
 
+@router.get("/acknowledgements/direct-issues/{issue_id:int}/invoice",
+            response_model=s.AckInvoice)
+async def direct_issue_invoice(issue_id: int, db: AsyncSession = Depends(get_db),
+                               user=Depends(require_permission(INDENT_INVOICE))):
+    return await ack_invoice.build_issue_invoice(db, issue_id)
+
+
+@router.get("/acknowledgements/direct-issues/{issue_id:int}/invoice.pdf")
+async def direct_issue_invoice_pdf(issue_id: int, db: AsyncSession = Depends(get_db),
+                                   user=Depends(require_permission(INDENT_INVOICE))):
+    invoice = await ack_invoice.build_issue_invoice(db, issue_id)
+    return Response(content=ack_invoice.invoice_pdf(invoice), media_type="application/pdf",
+                    headers=ack_invoice.download_headers(invoice))
+
+
 # The reasons a delivered quantity can be turned away for, with the words the screen
 # shows (2026-11-06). Served so the dropdown and the validation cannot disagree.
 @router.get("/acknowledgements/rejection-reasons")

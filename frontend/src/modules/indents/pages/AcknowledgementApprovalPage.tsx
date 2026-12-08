@@ -19,7 +19,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle, Camera, Check, CornerUpLeft, ExternalLink, FileImage, History,
-  Lock, MapPin, PackageCheck, UserRound, UsersRound, XCircle,
+  Lock, MapPin, PackageCheck, Send, ShieldCheck, Undo2, UserRound, UsersRound, XCircle,
 } from "lucide-react";
 import {
   Button, Card, ConfirmModal, EmptyState, ErrorBanner, PageHeader, SharedAttachmentViewer, useToast,
@@ -30,7 +30,7 @@ import type { AckDoc, ReceiptAttachment } from "../types";
 import {
   AckLadder, AckStatusChip, ReasonModal, useAckDoc, useAckDocAction, type AckAction,
 } from "../components/AckDocPanels";
-import { ACK_STATUS, ackNextStep, ackQuantities, ackStatusMeta, ladderProgress } from "../components/ackDoc";
+import { ACK_STATUS, ackHeadline, ackNextStep, ackQuantities, ladderProgress } from "../components/ackDoc";
 
 const num = (v?: number | null) =>
   Number(v ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -147,7 +147,6 @@ export default function AcknowledgementApprovalPage() {
     );
   }
 
-  const meta = ackStatusMeta(ack.status);
   const isSubmitter = me?.employee.id != null && me.employee.id === ack.submitted_by_id;
   const myTurn = ack.can_approve || ack.can_reject || ack.can_return;
   const progress = ladderProgress(ack.ladder);
@@ -186,7 +185,7 @@ export default function AcknowledgementApprovalPage() {
               )}
             </div>
             <h1 className="mt-2 font-display text-2xl font-bold leading-tight text-ink sm:text-3xl">
-              {myTurn ? "Does this receipt look right?" : meta.headline}
+              {myTurn ? "Does this receipt look right?" : ackHeadline(ack.status, isSubmitter)}
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-body">
               {myTurn
@@ -333,7 +332,8 @@ export default function AcknowledgementApprovalPage() {
               <span className="text-xs tabular-nums text-muted">{progress.done}/{progress.total}</span>
             </div>
             <div className="mt-4">
-              <AckLadder steps={ack.ladder} status={ack.status} submitterName={ack.submitted_by_name} />
+              <AckLadder steps={ack.ladder} status={ack.status} submitterName={ack.submitted_by_name}
+                         viewerIsSubmitter={isSubmitter} />
             </div>
           </section>
           {ack.history.length > 0 && (
@@ -384,6 +384,56 @@ export default function AcknowledgementApprovalPage() {
         </div>
       )}
 
+      {!myTurn && (ack.can_confirm || ack.can_resubmit || ack.can_withdraw) && (
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-content1/95 px-4 py-3 backdrop-blur sm:left-auto sm:right-6 sm:bottom-6 sm:rounded-2xl sm:border sm:shadow-2xl">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <span className="mr-auto hidden text-xs text-muted sm:inline">Your receipt · {ackQuantities(ack)}</span>
+            {ack.can_withdraw && (
+              <Button variant="subtle" onClick={() => setAsking("withdraw")} disabled={act.isPending}>
+                <Undo2 className="h-4 w-4" /> Withdraw
+              </Button>
+            )}
+            {ack.can_resubmit && (
+              <Button onClick={() => act.mutate({ action: "resubmit" })} disabled={act.isPending}>
+                <Send className="h-4 w-4" /> {act.isPending && act.variables?.action === "resubmit" ? "Resubmitting…" : "Resubmit as is"}
+              </Button>
+            )}
+            {ack.can_confirm && (
+              <Button onClick={() => setAsking("confirm")} disabled={act.isPending}>
+                <ShieldCheck className="h-4 w-4" /> Confirm acknowledgement
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        isOpen={asking === "confirm"}
+        title={`Confirm ${ack.ack_no}?`}
+        message={
+          <span>
+            Every level has approved. Confirming receives <b>{ackQuantities(ack)}</b> into stock
+            and raises the returns for anything not accepted. This is the last step and cannot be undone.
+          </span>
+        }
+        confirmLabel="Confirm and receive"
+        tone="success"
+        busy={act.isPending}
+        error={act.error}
+        onConfirm={() => act.mutate({ action: "confirm" })}
+        onClose={() => setAsking(null)}
+      />
+      <ReasonModal
+        open={asking === "withdraw"}
+        title={`Withdraw ${ack.ack_no}?`}
+        message="Nothing has entered stock. Withdrawing ends the approval and opens the receipt again, so you can count and acknowledge afresh."
+        confirmLabel="Withdraw"
+        required={false}
+        busy={act.isPending}
+        error={act.error}
+        onConfirm={(reason) => act.mutate({ action: "withdraw", comments: reason })}
+        onClose={() => setAsking(null)}
+      />
       <ConfirmModal
         isOpen={asking === "approve"}
         title={`Approve ${ack.ack_no}?`}

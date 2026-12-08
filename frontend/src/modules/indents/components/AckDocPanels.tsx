@@ -17,10 +17,11 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button, ConfirmModal, Textarea } from "@/shared/components";
+import { useAuth } from "@/shared/auth/AuthContext";
 import { indentApi, indentKeys, useIndentAccountScope, type IndentAccountScope } from "../api";
 import type { AckDoc, AckDocSummary, AckLadderStep, Acknowledgement } from "../types";
 import {
-  ACK_STATUS, ackNextStep, ackQuantities, ackStatusMeta, isOpenAck, ladderProgress,
+  ACK_STATUS, ackHeadline, ackNextStep, ackQuantities, ackStatusMeta, isOpenAck, ladderProgress,
   optimisticAck, type AckTone,
 } from "./ackDoc";
 
@@ -60,10 +61,12 @@ const STEP_ICON: Record<string, { icon: typeof CheckCircle2; cls: string; word: 
 };
 
 /** The ladder, top to bottom, ending in the receiver's own confirmation. */
-export function AckLadder({ steps, status, submitterName }: {
+export function AckLadder({ steps, status, submitterName, viewerIsSubmitter = false }: {
   steps: AckLadderStep[];
   status: string;
   submitterName?: string | null;
+  /** Only the receiver is told "Your turn" on the last rung. */
+  viewerIsSubmitter?: boolean;
 }) {
   const finalState = status === ACK_STATUS.CONFIRMED ? "done"
     : status === ACK_STATUS.APPROVED ? "current" : "upcoming";
@@ -97,7 +100,7 @@ export function AckLadder({ steps, status, submitterName }: {
                 <span className={`text-[11px] font-semibold uppercase tracking-wide ${
                   step.state === "current" ? "text-info" : step.state === "done" ? "text-ok"
                     : step.state === "rejected" ? "text-bad" : step.state === "returned" ? "text-warn" : "text-muted"}`}>
-                  {step.final && step.state === "current" ? "Your turn" : look.word}
+                  {step.final && step.state === "current" ? (viewerIsSubmitter ? "Your turn" : "Waiting") : look.word}
                 </span>
               </div>
               <div className="truncate text-xs text-muted">
@@ -238,6 +241,10 @@ export function AckDocStatusCard({ summary, onConfirmed }: {
 }) {
   const doc = useAckDoc(summary.id, undefined, summary);
   const ack: AckDocSummary & Partial<AckDoc> = doc.data ?? summary;
+  const { me } = useAuth();
+  // The raiser and the post's holder can both open a receipt (raise-for); only the one
+  // who submitted this acknowledgement is spoken to as "you".
+  const mine = me?.employee.id == null || me.employee.id === ack.submitted_by_id;
   const meta = ackStatusMeta(ack.status);
   const tone = TONE_CLASS[meta.tone];
   const [asking, setAsking] = useState<null | "withdraw" | "confirm">(null);
@@ -262,10 +269,10 @@ export function AckDocStatusCard({ summary, onConfirmed }: {
             <AckStatusChip status={ack.status} />
           </div>
           <h2 className="mt-2 font-display text-xl font-bold leading-tight text-ink sm:text-2xl">
-            {meta.headline}
+            {ackHeadline(ack.status, mine)}
           </h2>
           <p className="mt-1.5 max-w-prose text-sm leading-relaxed text-body">
-            {ackNextStep(ack, true)}
+            {ackNextStep(ack, mine)}
           </p>
           <p className="mt-2 text-xs text-muted">{ackQuantities(ack)}</p>
 
@@ -329,7 +336,8 @@ export function AckDocStatusCard({ summary, onConfirmed }: {
               ))}
             </div>
           ) : (
-            <AckLadder steps={ack.ladder ?? []} status={ack.status} submitterName={ack.submitted_by_name} />
+            <AckLadder steps={ack.ladder ?? []} status={ack.status} submitterName={ack.submitted_by_name}
+                       viewerIsSubmitter={mine} />
           )}
         </div>
       </div>

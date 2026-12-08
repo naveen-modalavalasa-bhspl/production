@@ -351,6 +351,22 @@ async def detail(db: AsyncSession, ack_id: int, user) -> dict:
             and ack.submitted_by_id != user.id
             and await engine.can_act_now(db, DOC_TYPE, ack.id, user))
     by_line = {item.id: item for item in indent.items}
+    # "Received before" means before THIS document: once it (or a later one) has been
+    # confirmed, the line's live figure already includes it and would count it twice.
+    since: dict[int, Decimal] = {}
+    # One open per indent at a time, so id order IS confirmation order (a timestamp
+    # loses its microseconds in MySQL and would miss this very document).
+    if ack.status == AckDocStatus.CONFIRMED.value:
+        rows = await db.execute(
+            select(IndentAcknowledgementItem.indent_item_id,
+                   func.sum(IndentAcknowledgementItem.received_qty))
+            .join(IndentAcknowledgement,
+                  IndentAcknowledgement.id == IndentAcknowledgementItem.acknowledgement_id)
+            .where(IndentAcknowledgement.indent_id == ack.indent_id,
+                   IndentAcknowledgement.status == AckDocStatus.CONFIRMED.value,
+                   IndentAcknowledgement.id >= ack.id)
+            .group_by(IndentAcknowledgementItem.indent_item_id))
+        since = {int(line_id): Decimal(total or 0) for line_id, total in rows.all()}
     items = []
     for item in ack.items:
         line = by_line.get(int(item.indent_item_id))
@@ -362,7 +378,9 @@ async def detail(db: AsyncSession, ack_id: int, user) -> dict:
             "rejected_qty": float(item.rejected_qty or 0),
             "rejections": item.rejections, "package_receipts": item.package_receipts,
             "approved_quantity": float(indent_service.owed_quantity(line)) if line else None,
-            "already_received": float(line.received_quantity or 0) if line else None,
+            "already_received": float(max(
+                Decimal(line.received_quantity or 0) - since.get(int(item.indent_item_id), Decimal(0)),
+                Decimal(0))) if line else None,
         })
     photos = await attachments.list_attachments(
         db, indent_service.ACK_ENTITY_TYPE, indent.id)

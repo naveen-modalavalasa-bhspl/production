@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  ackNextStep, ackQuantities, ackStatusMeta, isOpenAck, ladderProgress, optimisticAck,
+  ackHeadline, ackNextStep, ackQuantities, ackStatusMeta, isOpenAck, ladderProgress, optimisticAck,
 } from "../components/ackDoc";
 import type { AckDoc, AckLadderStep } from "../types";
 
@@ -72,5 +72,14 @@ describe("optimistic presses", () => {
     expect(optimisticAck(doc({ status: "APPROVED" }), "confirm").status).toBe("CONFIRMED");
     expect(optimisticAck(doc(), "withdraw").status).toBe("WITHDRAWN");
     expect(optimisticAck(doc(), "withdraw").can_withdraw).toBe(false);
+  });
+});
+
+describe("ackHeadline", () => {
+  it("speaks to the receiver as you, and tells anybody else whose move it is", () => {
+    expect(ackHeadline("APPROVED", true)).toMatch(/your confirmation/);
+    expect(ackHeadline("APPROVED", false)).toBe("Approved — waiting for the receiver to confirm");
+    expect(ackHeadline("RETURNED_FOR_CORRECTION", false)).toBe("Returned to the receiver");
+    expect(ackHeadline("CONFIRMED", false)).toBe(ackHeadline("CONFIRMED", true));
   });
 });

@@ -49,6 +49,15 @@ export function isOpenAck(ack?: Pick<AckDocSummary, "status"> | null): boolean {
     || ack!.status === ACK_STATUS.APPROVED);
 }
 
+/** The headline for the person reading it: the receiver's own steps say "you", every
+ * other reader is told whose move it is. */
+export function ackHeadline(status: string, viewerIsSubmitter: boolean): string {
+  if (viewerIsSubmitter) return ackStatusMeta(status).headline;
+  if (status === ACK_STATUS.APPROVED) return "Approved — waiting for the receiver to confirm";
+  if (status === ACK_STATUS.RETURNED_FOR_CORRECTION) return "Returned to the receiver";
+  return ackStatusMeta(status).headline;
+}
+
 /**
  * The one sentence under the headline, for the person reading it. The receiver is
  * told what happens next and whether they have to do anything; anybody else is told

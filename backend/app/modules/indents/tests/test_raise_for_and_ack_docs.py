@@ -270,6 +270,8 @@ async def test_nothing_counts_until_every_rung_signs_and_the_submitter_confirms(
     assert done["status"] == AckDocStatus.CONFIRMED.value
     assert receipt == [{"by": 606, "lines": {line.id: Decimal("8")},
                         "ack": done["ack_no"]}]
+    # "Received before" is before THIS document, so confirming it does not count it twice.
+    assert [i["already_received"] for i in done["items"]] == [0.0]
 
 
 async def test_a_rejection_applies_nothing_and_frees_the_indent(db, receipt):

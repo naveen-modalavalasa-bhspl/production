@@ -47,7 +47,7 @@ function Chip({ children, tone = "muted" }: { children: React.ReactNode; tone?: 
   const cls = tone === "warn" ? "bg-warn-bg text-warn"
     : tone === "brand" ? "bg-brand-050 text-brand" : "bg-content2 text-muted";
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-px text-[10px] font-bold uppercase tracking-wide ${cls}`}>
+    <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-px text-[10px] font-bold uppercase tracking-wide ${cls}`}>
       {children}
     </span>
   );
@@ -117,17 +117,17 @@ export function RaiseForPicker({ options, value, onChange, loading, disabled, to
           <span className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-content2" />
         ) : <Avatar option={chosen} />}
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-semibold text-ink">
-              {loading ? "Loading your team…" : chosen?.position_name ?? "Your position"}
-            </span>
+          <span className="block truncate text-sm font-semibold text-ink" title={chosen?.position_name ?? undefined}>
+            {loading ? "Loading your team…" : chosen?.position_name ?? "Your position"}
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
             {onBehalf && <Chip tone="brand">On behalf</Chip>}
             {chosen?.is_vacant && <Chip tone="warn">Vacant</Chip>}
-          </span>
-          <span className="block truncate text-xs text-muted">
-            {chosen ? (chosen.is_self ? "Your own indent" : holderLine(chosen)) : ""}
-            {chosen?.delivery_point?.warehouse_name
-              ? ` · delivers to ${chosen.delivery_point.warehouse_name}` : ""}
+            <span className="truncate text-xs text-muted">
+              {chosen ? (chosen.is_self ? "Your own indent" : chosen.is_vacant ? "" : holderLine(chosen)) : ""}
+              {chosen?.delivery_point?.warehouse_name
+                ? ` · delivers to ${chosen.delivery_point.warehouse_name}` : ""}
+            </span>
           </span>
         </span>
         <ChevronDown className={`h-4 w-4 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
@@ -142,8 +142,7 @@ export function RaiseForPicker({ options, value, onChange, loading, disabled, to
 
       {open && (
         <div
-          className="absolute left-0 right-0 z-50 mt-2 overflow-hidden rounded-2xl border border-line bg-content1 shadow-2xl
-            animate-[pop-in_140ms_ease-out] sm:left-auto sm:w-[26rem]"
+          className="pop-in absolute left-0 right-0 z-50 mt-2 overflow-hidden rounded-2xl border border-line bg-content1 shadow-2xl"
           onKeyDown={onKey}
         >
           <div className="flex items-center gap-2 border-b border-line px-3 py-2">
@@ -192,8 +191,8 @@ export function RaiseForPicker({ options, value, onChange, loading, disabled, to
                     <Avatar option={o} size="sm" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold text-ink">{o.position_name}</span>
+                    <span className="flex items-start justify-between gap-1.5">
+                      <span className="line-clamp-2 break-words text-sm font-semibold leading-snug text-ink">{o.position_name}</span>
                       {o.is_self ? <Chip tone="brand">You</Chip>
                         : o.is_vacant ? <Chip tone="warn">Vacant</Chip>
                           : <Chip>{depthLabel(o.depth)}</Chip>}

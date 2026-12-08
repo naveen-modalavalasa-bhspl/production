@@ -12,7 +12,7 @@ from app.core.pagination import Page, PageParams
 from app.platform.rbac import permissions as perms
 from app.platform.settings import attachments
 from app.platform.settings.schemas import AttachmentRead
-from app.modules.indents import service
+from app.modules.indents import acknowledgement_docs, raise_for, service
 from app.modules.indents.enums import (
     AcknowledgmentStatus, ApprovalAction, IndentActivityType, IndentStatus,
     IndentType, MaterialDirection, Priority,
@@ -21,7 +21,8 @@ from app.modules.indents.schemas import (
     AcknowledgeIn, AcknowledgmentRow, ActionIn, ActivityRow, IndentCreate, IndentListRow,
     ReturnForCorrectionIn, ReturnTargetOut,
     IndentJourneyOut, IndentNotificationRow, IndentOut, IndentStatsOut, IndentUpdate,
-    MonthlyCopyIn, MonthlySubmitIn, StrSourceOption,
+    MonthlyCopyIn, MonthlySubmitIn, RaiseForOptionsOut, StrSourceOption,
+    AckDecisionIn, AckDocOut, AckDocSummary,
 )
 # Allocation is a decision about an indent, so its endpoints live here. The
 # mechanics are in modules/inventory/allocations.py -- indents may import inventory,
@@ -256,6 +257,15 @@ async def str_source_options(db: AsyncSession = Depends(get_db),
     return await service.str_source_options(db, user)
 
 
+@indent_router.get("/options/raise-for", response_model=RaiseForOptionsOut)
+async def raise_for_options(search: str | None = None,
+                            db: AsyncSession = Depends(get_db),
+                            user=Depends(require_permission(perms.INDENT_CREATE))):
+    """Who this login may raise an indent for: themselves, then (with
+    `indent.create_for_reportee`) every position reporting to theirs."""
+    return await raise_for.options(db, user, search=search)
+
+
 @indent_router.get("/options/vehicles")
 async def vehicle_options(search: str | None = None,
                           db: AsyncSession = Depends(get_db),
@@ -390,6 +400,89 @@ async def acknowledge(indent_id: int, body: AcknowledgeIn,
                           for line in body.lines},
         rejections={line.indent_item_id: [r.model_dump() for r in line.rejections]
                     for line in body.lines if line.rejections})
+
+
+# --------------------------------------------------------------------------- #
+# Acknowledgement documents (2026-12-08): a receipt is approved before it counts.
+# --------------------------------------------------------------------------- #
+_ACK_READ = require_permission_or(
+    perms.INDENT_ACK_APPROVE,
+    (perms.INDENT_ACKNOWLEDGE, perms.INDENT_VIEW, perms.STOCK_TRANSFER_RECEIVE),
+    service.anywhere_in_reach)
+_ACK_RECEIVER = require_permission_or(
+    perms.INDENT_ACKNOWLEDGE, perms.STOCK_TRANSFER_RECEIVE, service.anywhere_in_reach)
+
+
+@indent_router.get("/{indent_id:int}/acknowledgement-docs",
+                   response_model=list[AckDocSummary])
+async def indent_acknowledgement_docs(indent_id: int, db: AsyncSession = Depends(get_db),
+                                      user=Depends(_ACK_READ)):
+    return await acknowledgement_docs.for_indent(db, indent_id, user)
+
+
+@indent_router.get("/acknowledgement-docs/{ack_id:int}", response_model=AckDocOut)
+async def acknowledgement_doc(ack_id: int, db: AsyncSession = Depends(get_db),
+                              user=Depends(_ACK_READ)):
+    return await acknowledgement_docs.detail(db, ack_id, user)
+
+
+@indent_router.post("/acknowledgement-docs/{ack_id:int}/approve", response_model=AckDocOut)
+async def approve_acknowledgement(ack_id: int, body: AckDecisionIn = AckDecisionIn(),
+                                  db: AsyncSession = Depends(get_db),
+                                  user=Depends(require_permission(perms.INDENT_ACK_APPROVE))):
+    return await acknowledgement_docs.act(
+        db, ack_id, ApprovalAction.APPROVED, body.comments, user)
+
+
+@indent_router.post("/acknowledgement-docs/{ack_id:int}/reject", response_model=AckDocOut)
+async def reject_acknowledgement(ack_id: int, body: AckDecisionIn,
+                                 db: AsyncSession = Depends(get_db),
+                                 user=Depends(require_permission(perms.INDENT_ACK_APPROVE))):
+    return await acknowledgement_docs.act(
+        db, ack_id, ApprovalAction.REJECTED, body.comments, user)
+
+
+@indent_router.post("/acknowledgement-docs/{ack_id:int}/return", response_model=AckDocOut)
+async def return_acknowledgement(ack_id: int, body: AckDecisionIn,
+                                 db: AsyncSession = Depends(get_db),
+                                 user=Depends(require_permission(perms.INDENT_ACK_APPROVE))):
+    return await acknowledgement_docs.act(
+        db, ack_id, ApprovalAction.RETURNED, body.comments, user)
+
+
+@indent_router.post("/acknowledgement-docs/{ack_id:int}/confirm", response_model=AckDocOut)
+async def confirm_acknowledgement(ack_id: int, db: AsyncSession = Depends(get_db),
+                                  user=Depends(_ACK_RECEIVER)):
+    return await acknowledgement_docs.confirm(db, ack_id, user)
+
+
+@indent_router.post("/acknowledgement-docs/{ack_id:int}/withdraw", response_model=AckDocOut)
+async def withdraw_acknowledgement(ack_id: int, body: AckDecisionIn = AckDecisionIn(),
+                                   db: AsyncSession = Depends(get_db),
+                                   user=Depends(_ACK_RECEIVER)):
+    return await acknowledgement_docs.withdraw(db, ack_id, body.comments, user)
+
+
+@indent_router.post("/acknowledgement-docs/{ack_id:int}/resubmit", response_model=AckDocOut)
+async def resubmit_acknowledgement(ack_id: int, db: AsyncSession = Depends(get_db),
+                                   user=Depends(_ACK_RECEIVER)):
+    return await acknowledgement_docs.resubmit(db, ack_id, user)
+
+
+@indent_router.get("/acknowledgement-docs/{ack_id:int}/photos",
+                   response_model=list[AttachmentRead])
+async def acknowledgement_photos(ack_id: int, db: AsyncSession = Depends(get_db),
+                                 user=Depends(_ACK_READ)):
+    return await acknowledgement_docs.photos(db, ack_id, user)
+
+
+@indent_router.get("/acknowledgement-docs/{ack_id:int}/photos/{attachment_id:int}/download")
+async def acknowledgement_photo(ack_id: int, attachment_id: int,
+                                db: AsyncSession = Depends(get_db),
+                                user=Depends(_ACK_READ)):
+    row = await acknowledgement_docs.photo_file(db, ack_id, attachment_id, user)
+    path, file_name, mime_type = await attachments.attachment_file(db, row.id)
+    return FileResponse(path, filename=file_name, media_type=mime_type)
 
 
 @indent_router.get("/{indent_id}/receipt-attachments", response_model=list[AttachmentRead])

@@ -12,7 +12,7 @@ model tells the truth about the table, not because this module owns them yet.
 """
 from sqlalchemy import (
     BigInteger, Boolean, Column, Date, DateTime, ForeignKey, Integer, Numeric,
-    String, Text, Index,
+    String, Text, Index, JSON,
 )
 from sqlalchemy.orm import relationship
 
@@ -120,6 +120,18 @@ class Indent(OrgScopeColumns, Base):
     source_warehouse_id = soft_fk()
     source_warehouse_name = Column(String(200), nullable=True)
     source_warehouse_code = Column(String(50), nullable=True)
+
+    # Raised FOR a position that reports to the raiser (2026-12-08). The indent IS that
+    # position's — `position_id`, office, department, project, delivery point and the
+    # approval ladder all follow it — so these say who it was raised for (the holder
+    # at the time, NULL when the post was vacant) and in which hat the raiser filled
+    # it in. All NULL on an indent somebody raised for themselves.
+    raised_for_position_id = soft_fk()
+    raised_for_position_name = Column(String(200), nullable=True)
+    raised_for_employee_id = soft_fk()
+    raised_for_employee_name = Column(String(200), nullable=True)
+    raised_by_position_id = soft_fk()
+    raised_by_position_name = Column(String(200), nullable=True)
 
     bom_id = Column(BigIntPortable, nullable=True)            # not written yet
     bom_name = Column(String(200), nullable=True)
@@ -242,6 +254,84 @@ class IndentItem(CombinationMixin, Base):
 
     indent = relationship("Indent", back_populates="items")
 
+class IndentAcknowledgement(Base):
+    """A receipt, as a DOCUMENT that is approved before it counts (2026-12-08).
+
+    The receiver states what reached them — accepted and rejected per line, the
+    condition, the packages — and that statement climbs the project's
+    INDENT_ACKNOWLEDGEMENT ladder exactly as an indent does. Nothing is applied while
+    it climbs: `received_qty`, the stock at the receiving point, the issue and
+    transport settlement and the returns for rejected goods all wait until every rung
+    has signed AND the person who submitted it confirms (`AckDocStatus`). A project
+    with no ladder configured applies it on submit, as before.
+
+    What it states is frozen at submit: an approver signs or refuses the receiver's
+    own words, never edits them.
+    """
+
+    __tablename__ = "ind_acknowledgements"
+    id = pk()
+    ack_no = Column(String(50), unique=True, nullable=False)
+    indent_id = Column(BigIntPortable, ForeignKey("ind_indents.id", ondelete="CASCADE"),
+                       index=True, nullable=False)
+    indent_no = Column(String(50), nullable=True)
+    status = Column(String(30), nullable=False, index=True)
+    condition = Column(String(20), nullable=True)
+    remarks = Column(Text, nullable=True)
+    total_lines = Column(Integer, nullable=False, default=0)
+    accepted_qty = Column(Numeric(16, 3), nullable=False, default=0)
+    rejected_qty = Column(Numeric(16, 3), nullable=False, default=0)
+
+    submitted_by_id = soft_fk()
+    submitted_by_name = Column(String(200), nullable=True)
+    submitted_position_id = soft_fk()
+    submitted_position_name = Column(String(200), nullable=True)
+    project_id = soft_fk()
+    project_name = Column(String(200), nullable=True)
+
+    current_stage_name = Column(String(200), nullable=True)
+    current_approver_name = Column(String(200), nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+    decided_by_name = Column(String(200), nullable=True)
+    decision_comments = Column(String(500), nullable=True)
+    confirmed_at = Column(DateTime(timezone=True), nullable=True)
+    confirmed_by_name = Column(String(200), nullable=True)
+    created_at = created_at_col()
+    updated_at = updated_at_col()
+
+    items = relationship(
+        "IndentAcknowledgementItem", back_populates="acknowledgement",
+        cascade="all, delete-orphan", lazy="selectin",
+        order_by="IndentAcknowledgementItem.id",
+    )
+
+
+Index("ix_ind_ack_indent_status", IndentAcknowledgement.indent_id,
+      IndentAcknowledgement.status)
+
+
+class IndentAcknowledgementItem(Base):
+    """One line of an acknowledgement: what the receiver accepted and turned away."""
+
+    __tablename__ = "ind_acknowledgement_items"
+    id = pk()
+    acknowledgement_id = Column(
+        BigIntPortable, ForeignKey("ind_acknowledgements.id", ondelete="CASCADE"),
+        index=True, nullable=False)
+    indent_item_id = Column(BigIntPortable, index=True, nullable=False)
+    item_code = Column(String(50), nullable=True)
+    item_name = Column(String(300), nullable=True)
+    uom_code = Column(String(20), nullable=True)
+    received_qty = Column(Numeric(16, 3), nullable=False, default=0)
+    rejected_qty = Column(Numeric(16, 3), nullable=False, default=0)
+    #: [{reason, quantity, serial_numbers?, remarks?}], exactly as the receiver sent it.
+    rejections = Column(JSON, nullable=True)
+    #: {package code: quantity that arrived}, exactly as the receiver sent it.
+    package_receipts = Column(JSON, nullable=True)
+
+    acknowledgement = relationship("IndentAcknowledgement", back_populates="items")
+
+
 # --------------------------------------------------------------------------- #
 # Where these documents keep their "waiting on" snapshot.
 #
@@ -256,3 +346,4 @@ class IndentItem(CombinationMixin, Base):
 # platform never imports a model.
 # --------------------------------------------------------------------------- #
 doc_registry.register(DocType.INDENT.value, "ind_indents")
+doc_registry.register(DocType.INDENT_ACKNOWLEDGEMENT.value, "ind_acknowledgements")

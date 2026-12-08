@@ -1,3 +1,4 @@
+import { raisedForPhrase } from "../components/raiseFor";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -207,7 +208,17 @@ function IndentListContent({
       header: "Requested by",
       className: "w-0 overflow-hidden px-4 text-left align-middle lg:w-[14%]",
       hideOnNarrow: true,
-      render: (row) => <span className="block truncate">{row.requested_by_name ?? "-"}</span>,
+      render: (row) => (
+        <span className="block min-w-0">
+          <span className="block truncate">{row.requested_by_name ?? "-"}</span>
+          {row.raised_for_position_name && (
+            <span className="block truncate text-[11px] text-muted"
+              title={`Raised for ${raisedForPhrase(row)}`}>
+              for {row.raised_for_position_name}
+            </span>
+          )}
+        </span>
+      ),
     },
     {
       key: "dept",
@@ -381,7 +392,12 @@ function IndentListContent({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-3 text-sm text-muted">
-                      <span>{row.requested_by_name ?? "-"}</span>
+                      <span className="min-w-0 truncate">
+                        {row.requested_by_name ?? "-"}
+                        {row.raised_for_position_name && (
+                          <span className="text-xs"> · for {row.raised_for_position_name}</span>
+                        )}
+                      </span>
                       <span className="tabular-nums">{row.total_items} lines - {formatIndentShortDate(row.created_at)}</span>
                     </div>
                   </div>

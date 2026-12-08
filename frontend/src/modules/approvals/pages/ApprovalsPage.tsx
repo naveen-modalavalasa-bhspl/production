@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlarmClock, BarChart3, CheckCheck, ChevronRight, ClipboardList, FileText, Inbox,
-  Lock, Package, RefreshCw, Search, ShieldAlert, Truck, TriangleAlert, X,
+  Lock, Package, PackageCheck, RefreshCw, Search, ShieldAlert, Truck, TriangleAlert, X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -50,6 +50,7 @@ const BULK_SIGNABLE = new Set([
  */
 const FAMILY: Record<string, { icon: LucideIcon; tint: string }> = {
   INDENT: { icon: ClipboardList, tint: "bg-brand-050 text-brand" },
+  INDENT_ACKNOWLEDGEMENT: { icon: PackageCheck, tint: "bg-ok-bg text-ok" },
   MR: { icon: ClipboardList, tint: "bg-brand-050 text-brand" },
   CONSOLIDATION: { icon: ClipboardList, tint: "bg-brand-050 text-brand" },
   REQUISITION: { icon: FileText, tint: "bg-info-bg text-info" },

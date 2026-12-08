@@ -7,6 +7,9 @@ type ApprovalDocument = {
 export function approvalDocumentPath(document: ApprovalDocument): string {
   switch (document.doc_type) {
     case "INDENT": return `/approvals?reviewIndent=${document.doc_id}`;
+    // A goods-received acknowledgement (2026-12-08): its own review page, which loads
+    // the document whether or not the step is still pending, so both doors share it.
+    case "INDENT_ACKNOWLEDGEMENT": return `/indents/acknowledgement-approvals/${document.doc_id}`;
     case "MR": return `/inventory/material-requests/${document.doc_id}`;
     // OWN_STOCK_ALLOCATION is the SAME document under a different approval event —
     // an approver serving an indent out of a point they hold. Listing it here while
@@ -66,6 +69,8 @@ export function approvalDocumentPath(document: ApprovalDocument): string {
 export function approvalDecisionDocumentPath(document: ApprovalDocument): string {
   switch (document.doc_type) {
     case "INDENT": return `/approvals/decisions/INDENT/${document.doc_id}`;
+    case "INDENT_ACKNOWLEDGEMENT":
+      return `/indents/acknowledgement-approvals/${document.doc_id}?decision=1`;
     case "ALLOCATION":
     case "OWN_STOCK_ALLOCATION":
       return `/inventory/allocation-approvals/${document.doc_id}?decision=1`;

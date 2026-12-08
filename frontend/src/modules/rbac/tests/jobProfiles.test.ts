@@ -64,6 +64,7 @@ describe("verified button locations", () => {
       "stock.transfer.approve", "stock.transfer.serve", "stock.transfer.qc",
       "stock.transfer.receive", "issue.submit",
       "master.location.manage", "putaway.execute",
+      "indent.create_for_reportee", "indent.acknowledge.approve",
     ]);
     for (const code of Object.keys(ACTION_LOCATIONS)) expect(REAL).toContain(code);
   });

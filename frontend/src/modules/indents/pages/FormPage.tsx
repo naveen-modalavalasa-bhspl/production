@@ -18,6 +18,7 @@ import {
 } from "../api";
 import { ItemCombobox } from "../components/ItemCombobox";
 import { ChooseBomModal } from "../components/ChooseBomModal";
+import { RaiseForPicker } from "../components/RaiseForPicker";
 import {
   INDENT_STATUS, INDENT_TYPE, INDENT_TYPE_OPTIONS, STR_HOME, indentBase,
 } from "../constants";
@@ -250,6 +251,22 @@ export function IndentFormPage() {
     staleTime: 5 * 60_000,
   });
 
+  // Raise for a post reporting to mine (2026-12-08). The server says whether this
+  // login may (`indent.create_for_reportee`); without it the field stays "Raised as".
+  // Never on an STR, and never on an edit — whose indent it is was fixed at creation.
+  const [raiseForId, setRaiseForId] = useState<number | null>(null);
+  const raiseFor = useQuery({
+    queryKey: indentKeys.raiseFor(accountScope),
+    queryFn: () => indentApi.raiseForOptions(),
+    enabled: !isStr && !isEditing,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const canRaiseFor = Boolean(raiseFor.data?.can_raise_for_others) && !isStr && !isEditing;
+  const raiseForTarget = canRaiseFor && raiseForId !== null
+    ? raiseFor.data!.items.find((o) => o.position_id === raiseForId) ?? null
+    : null;
+
   const { data: vehicles = [], isLoading: isVehiclesLoading } = useQuery({
     queryKey: indentKeys.vehicles(accountScope),
     queryFn: () => indentApi.vehicles(),
@@ -342,7 +359,11 @@ export function IndentFormPage() {
     ...(olderDraft ? {} : docNumberPayload(scope)),
     priority,
     indent_type: indentType,
-    vehicle_id: hideVehicleAndSac || resolvedVehicleId === "" ? null : Number(resolvedVehicleId),
+    // The vehicle is the RAISER's delivery point's; on behalf of another post it is
+    // not theirs to send, and the target's point decides on the server.
+    vehicle_id: raiseForTarget || hideVehicleAndSac || resolvedVehicleId === ""
+      ? null : Number(resolvedVehicleId),
+    ...(raiseForTarget ? { raised_for_position_id: raiseForTarget.position_id } : {}),
     ...(isStr ? { source_warehouse_id: sourceId === "" ? null : Number(sourceId) } : {}),
     required_date: requiredDate || null,
     remarks: remarks || null,
@@ -798,15 +819,45 @@ export function IndentFormPage() {
                 </span>
               )}
             </Field>
-            <Field label="Raised as">
-              <Input value={me?.active_position?.name ?? "No position assigned"} disabled />
-            </Field>
+            {canRaiseFor ? (
+              <Field label="Raise for">
+                <RaiseForPicker
+                  options={raiseFor.data?.items ?? []}
+                  total={raiseFor.data?.reporting_total}
+                  value={raiseForId}
+                  onChange={setRaiseForId}
+                  loading={raiseFor.isLoading}
+                />
+              </Field>
+            ) : draft?.raised_for_position_name ? (
+              <Field label="Raised for">
+                <Input
+                  value={`${draft.raised_for_position_name} · ${draft.raised_for_employee_name ?? "vacant"}`}
+                  disabled
+                />
+              </Field>
+            ) : (
+              <Field label="Raised as">
+                <Input value={me?.active_position?.name ?? "No position assigned"} disabled />
+              </Field>
+            )}
+            {raiseForTarget && (
+              <Field label="Raised by">
+                <Input value={`${me?.employee.name ?? "You"} · ${me?.active_position?.name ?? ""}`} disabled />
+              </Field>
+            )}
             {/* Read-only, like "Raised as" above it. Where the goods land follows the
                 raiser's position — it is not theirs to choose, and letting them pick
                 meant an indent could be delivered to an office they do not work at.
                 The id is still submitted; only the choosing is gone. */}
             <Field label={isStr ? "Destination" : "Delivery location"}>
-              <Input value={delivery.officeName} disabled />
+              <Input
+                value={raiseForTarget
+                  ? raiseForTarget.delivery_point?.warehouse_name
+                    ?? `${raiseForTarget.position_name}'s delivery point`
+                  : delivery.officeName}
+                disabled
+              />
             </Field>
             {isStr && (
               <div className={`rounded-2xl border p-3 transition-colors ${
@@ -849,7 +900,17 @@ export function IndentFormPage() {
                 )}
               </div>
             )}
-            {hideVehicleAndSac ? (
+            {raiseForTarget ? (
+              <div className="flex items-start gap-2 rounded-lg border border-dashed border-brand/30 bg-brand-050/40 px-3 py-2.5 text-xs text-body">
+                <span className="mt-0.5 rounded bg-brand/10 px-1.5 py-px text-[10px] font-bold uppercase text-brand">
+                  On behalf
+                </span>
+                <span>
+                  Delivery, vehicle, approvals and items allowed all follow{" "}
+                  <b className="font-semibold text-ink">{raiseForTarget.position_name}</b>, not your own post.
+                </span>
+              </div>
+            ) : hideVehicleAndSac ? (
               <div className="flex items-start gap-2 rounded-lg border border-dashed border-line bg-content2/50 px-3 py-2.5 text-xs text-muted">
                 <span className="mt-0.5 rounded bg-brand/10 px-1.5 py-px text-[10px] font-bold uppercase text-brand">
                   {pointLabel}

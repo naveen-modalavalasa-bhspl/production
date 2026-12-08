@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { CheckCircle2, FileText, ListFilter, Truck } from "lucide-react";
+import { CheckCircle2, FileText, ListFilter, ShieldCheck, Truck } from "lucide-react";
+import { AckStatusChip } from "../components/AckDocPanels";
+import { isOpenAck } from "../components/ackDoc";
 import {
   Button, Can, Card, EmptyState, ErrorBanner, Input, ResponsiveList, Select,
   type Column,
@@ -94,6 +96,7 @@ export default function AcknowledgementsPage({ indentTypes = INDENT_LIST_TYPES, 
           <div className="text-[11px] text-muted">
             {row.required_date ? `Needed by ${row.required_date}` : row.indent_date ?? "—"}
           </div>
+          <OpenAckLine row={row} />
         </div>
       ),
     },
@@ -101,7 +104,16 @@ export default function AcknowledgementsPage({ indentTypes = INDENT_LIST_TYPES, 
       key: "project",
       header: "Raised By",
       hideOnNarrow: true,
-      render: (row) => <span className="text-sm text-muted">{row.project_name ?? "—"}</span>,
+      render: (row) => (
+        <span className="block text-sm text-muted">
+          {row.project_name ?? "—"}
+          {row.raised_for_position_name && (
+            <span className="block text-[11px]">
+              for {row.raised_for_position_name} · {row.raised_for_employee_name ?? "vacant"}
+            </span>
+          )}
+        </span>
+      ),
     },
     {
       key: "consignment",
@@ -173,12 +185,17 @@ export default function AcknowledgementsPage({ indentTypes = INDENT_LIST_TYPES, 
       // the permission is the login's. Both have to hold.
       render: (row) => (
         <div className="flex flex-wrap justify-end gap-2" onClick={(event) => event.stopPropagation()}>
-          {row.can_acknowledge && (
+          {row.can_acknowledge && !isOpenAck(row.open_acknowledgement) && (
             <Can do="indent.acknowledge">
               <Button onClick={() => open(row)}>
                 <CheckCircle2 className="h-4 w-4" /> Acknowledge
               </Button>
             </Can>
+          )}
+          {row.open_acknowledgement?.can_confirm && (
+            <Button onClick={() => open(row)}>
+              <ShieldCheck className="h-4 w-4" /> Confirm
+            </Button>
           )}
           <InvoiceButton row={row} onOpen={setInvoiceFor} />
         </div>
@@ -288,6 +305,7 @@ export default function AcknowledgementsPage({ indentTypes = INDENT_LIST_TYPES, 
               <div className="min-w-0">
                 <div className="font-mono text-xs font-semibold text-ink">{row.indent_no}</div>
                 <div className="text-[11px] text-muted">{row.project_name ?? "—"}</div>
+                <OpenAckLine row={row} />
               </div>
               <IndentSummaryStatusBadge status={displayStatus(row)} />
             </div>
@@ -297,12 +315,17 @@ export default function AcknowledgementsPage({ indentTypes = INDENT_LIST_TYPES, 
               {row.lines.length} item{row.lines.length === 1 ? "" : "s"}
               {row.required_date ? ` · needed by ${row.required_date}` : ""}
             </div>
-            {row.can_acknowledge && (
+            {row.can_acknowledge && !isOpenAck(row.open_acknowledgement) && (
               <Can do="indent.acknowledge">
                 <Button onClick={() => open(row)}>
                   <CheckCircle2 className="h-4 w-4" /> Acknowledge receipt
                 </Button>
               </Can>
+            )}
+            {row.open_acknowledgement?.can_confirm && (
+              <Button onClick={() => open(row)}>
+                <ShieldCheck className="h-4 w-4" /> Confirm acknowledgement
+              </Button>
             )}
             <div onClick={(event) => event.stopPropagation()}>
               <InvoiceButton row={row} onOpen={setInvoiceFor} />
@@ -430,6 +453,21 @@ function ConsignmentNos({ row }: { row: Acknowledgement }) {
           </span>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The acknowledgement holding this receipt, if one is open (2026-12-08). */
+function OpenAckLine({ row }: { row: Acknowledgement }) {
+  const ack = row.open_acknowledgement;
+  if (!ack || !isOpenAck(ack)) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      <AckStatusChip status={ack.status} />
+      <span className="font-mono text-[10px] text-muted">{ack.ack_no}</span>
+      {ack.status === "PENDING_APPROVAL" && ack.current_approver_name && (
+        <span className="text-[10px] text-muted">· with {ack.current_approver_name}</span>
+      )}
     </div>
   );
 }

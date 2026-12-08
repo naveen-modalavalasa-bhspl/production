@@ -11,7 +11,7 @@ import type {
   Acknowledgement, AcknowledgeLine, ActivityRow, DirectIssueAck, StockTransferAck,
   BomChoice, BomChoiceItem, FulfilmentStep, Indent, IndentCreate, IndentListRow, IndentJourney,
   IndentNotification, IndentStats, IndentUpdate, RaiserTracking, ReceiptAttachment,
-  StrSourceOption,
+  StrSourceOption, RaiseForOptions, AckDoc, AckDocSummary,
 } from "./types";
 
 export interface IndentQueryParams {
@@ -76,6 +76,13 @@ export const indentKeys = {
     [...indentKeys.all(scope), "vehicles", search] as const,
   strSources: (scope: IndentAccountScope) =>
     [...indentKeys.all(scope), "str-sources"] as const,
+  raiseFor: (scope: IndentAccountScope, search: string = "") =>
+    [...indentKeys.all(scope), "raise-for", search] as const,
+  /** One acknowledgement document, as its approver or its submitter reads it. */
+  ackDoc: (scope: IndentAccountScope, ackId: number) =>
+    [...indentKeys.all(scope), "ack-doc", ackId] as const,
+  ackDocsForIndent: (scope: IndentAccountScope, indentId: number) =>
+    [...indentKeys.all(scope), "ack-docs", indentId] as const,
   journey: (scope: IndentAccountScope, id: number) =>
     [...indentKeys.all(scope), "journey", INDENT_JOURNEY_CONTRACT_VERSION, id] as const,
   shipments: (scope: IndentAccountScope, id: number) =>
@@ -247,6 +254,10 @@ export const indentApi = {
     }).then((r) => r.data),
   /** Where an STR may ask stock to come from: the points held at the raiser's rank,
    *  on the raiser's own tier, network-wide, less the raiser's own (2026-11-04). */
+  /** The positions reporting to mine that I may raise an indent for. */
+  raiseForOptions: (search?: string) =>
+    api.get<RaiseForOptions>("/api/indents/options/raise-for",
+      { params: search ? { search } : {} }).then((r) => r.data),
   strSources: () =>
     api.get<StrSourceOption[]>("/api/indents/options/str-sources").then((r) => r.data),
   get: (id: number, signal?: AbortSignal) =>
@@ -340,6 +351,25 @@ export const indentApi = {
     receipt: { condition?: string; remarks?: string } = {}) =>
     api.post<Indent>(`/api/indents/${id}/acknowledge`, { lines, ...receipt })
       .then((r) => r.data),
+
+  // ---- Acknowledgement documents (2026-12-08) ---------------------------------
+  ackDocsForIndent: (indentId: number) =>
+    api.get<AckDocSummary[]>(`/api/indents/${indentId}/acknowledgement-docs`)
+      .then((r) => r.data),
+  ackDoc: (ackId: number) =>
+    api.get<AckDoc>(`/api/indents/acknowledgement-docs/${ackId}`).then((r) => r.data),
+  ackDocAct: (ackId: number,
+    action: "approve" | "reject" | "return" | "confirm" | "withdraw" | "resubmit",
+    comments?: string) =>
+    api.post<AckDoc>(`/api/indents/acknowledgement-docs/${ackId}/${action}`,
+      action === "confirm" || action === "resubmit" ? undefined : { comments: comments || null })
+      .then((r) => r.data),
+  ackDocPhotos: (ackId: number) =>
+    api.get<ReceiptAttachment[]>(`/api/indents/acknowledgement-docs/${ackId}/photos`)
+      .then((r) => r.data),
+  ackDocPhoto: (ackId: number, attachmentId: number) =>
+    api.get(`/api/indents/acknowledgement-docs/${ackId}/photos/${attachmentId}/download`,
+      { responseType: "blob" }).then((r) => r.data as Blob),
 
   receiptAttachments: (id: number) =>
     api.get<ReceiptAttachment[]>(`/api/indents/${id}/receipt-attachments`)

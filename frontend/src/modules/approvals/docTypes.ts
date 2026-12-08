@@ -8,6 +8,7 @@
  */
 export const DOC_TYPE_LABELS: Record<string, string> = {
   INDENT: "Indent", MONTHLY_INDENT: "Monthly indent",
+  INDENT_ACKNOWLEDGEMENT: "Indent acknowledgement",
   ALLOCATION: "Stock allocation", MR: "Material request",
   PO: "Purchase order", GRN: "Goods receipt", ISSUE: "Material issue",
   WH_ISSUE: "Warehouse issue", OWN_STOCK_ISSUE: "Issue from my point",

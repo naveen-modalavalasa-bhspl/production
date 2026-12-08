@@ -142,6 +142,10 @@ class UserRole(str, Enum):
 class DocType(str, Enum):
     INDENT = "INDENT"
     MONTHLY_INDENT = "MONTHLY_INDENT"
+    # The receiver's statement of what reached them, approved before it counts
+    # (2026-12-08). Its own ladder on Approvals Config, per project; a project with
+    # none configured applies the receipt on submit exactly as it always did.
+    INDENT_ACKNOWLEDGEMENT = "INDENT_ACKNOWLEDGEMENT"
     ALLOCATION = "ALLOCATION"   # inventory's decision on how much stock to give
     # The same decision, made by the person who HOLDS the stock rather than by the
     # inventory desk: an OE serving an indent out of his own MDP or a LIP under him.

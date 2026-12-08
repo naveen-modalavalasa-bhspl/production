@@ -447,6 +447,10 @@ export const pageHint = (page: MatrixPage) => {
 const PLAIN_FEATURE_HELP: Record<string, string> = {
   "indent.acknowledge":
     "Confirm that the goods requested in an indent have been received.",
+  "indent.acknowledge.approve":
+    "Approve, return or reject a goods-received acknowledgement where the project's ladder asks for one. Quantities are read-only; stock moves only after the receiver confirms.",
+  "indent.create_for_reportee":
+    "Raise an indent on behalf of any position that reports to yours, down the whole reporting tree. Delivery, approvals and allowed items follow that position.",
   "indent.approve":
     "Review an indent and approve it so it can move to fulfilment.",
   "indent.create":
@@ -759,6 +763,8 @@ export function featureGroup(code: string): string {
 // Only name controls verified in their screens; a scope has no matching button.
 export const ACTION_LOCATIONS: Record<string, { button: string; where: string }> = {
   "indent.create": { button: "New indent", where: "Indents > Dashboard or All Requests" },
+  "indent.create_for_reportee": { button: "Raise for", where: "Indents > New request > Details" },
+  "indent.acknowledge.approve": { button: "Approve acknowledgement", where: "Approvals > Indent acknowledgement" },
   "indent.edit": { button: "Edit Indent", where: "Indents > All Requests > Open an editable indent" },
   "po.create": { button: "New purchase order", where: "Procurement > Purchase Orders" },
   "po.approve": { button: "Approve", where: "Procurement > Purchase Orders > Open an order > Approve this order" },

@@ -516,7 +516,22 @@ export function IndentDetailPage() {
             <dl className="grid grid-cols-2 gap-4 lg:grid-cols-1">
               <Detail label="Type" value={indentTypeLabel(indent.indent_type)} />
               <Detail label="Requested by" value={indent.requested_by_name} />
-              <Detail label="Position" value={indent.position_name} />
+              {indent.raised_for_position_name ? (
+                <Detail
+                  label="Raised for"
+                  value={
+                    <span className="flex flex-col gap-0.5">
+                      <span>{indent.raised_for_position_name}</span>
+                      <span className="text-xs font-normal text-muted">
+                        {indent.raised_for_employee_name ?? "Vacant post"}
+                        {indent.raised_by_position_name ? ` · raised from ${indent.raised_by_position_name}` : ""}
+                      </span>
+                    </span>
+                  }
+                />
+              ) : (
+                <Detail label="Position" value={indent.position_name} />
+              )}
               <Detail label="Department" value={indent.department_name} />
               <Detail label="Deliver to" value={delivery.officeName} />
               {isStrDoc && (

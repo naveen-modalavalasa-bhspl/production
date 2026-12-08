@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 # Types with no detail screen yet fall back to the approvals inbox, which lists them.
 DOC_LINKS: dict[str, str] = {
     "INDENT": "/indents/{id}",
+    # An acknowledgement climbing its ladder (2026-12-08): the approver's review screen.
+    "INDENT_ACKNOWLEDGEMENT": "/indents/acknowledgement-approvals/{id}",
     "MR": "/inventory/material-requests/{id}",
     # Straight at the review screen. This used to be `?review={id}` on the Allocation
     # Approvals list, which forwarded from there; that list is now the Fulfilment

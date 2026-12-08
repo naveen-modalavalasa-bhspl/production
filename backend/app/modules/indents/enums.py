@@ -92,12 +92,40 @@ class AcknowledgmentStatus(str, Enum):
     PARTIALLY_FULFILLED = "PARTIALLY_FULFILLED"
 
 
+class AckDocStatus(str, Enum):
+    """Life of an acknowledgement DOCUMENT (`ind_acknowledgements`), 2026-12-08.
+
+    PENDING_APPROVAL -> APPROVED -> CONFIRMED is the path: every rung signs, then the
+    person who submitted it confirms, and only that confirmation applies the receipt.
+    RETURNED_FOR_CORRECTION pauses on the submitter (retake a photo, resubmit).
+    REJECTED and WITHDRAWN end it with nothing applied; the receiver may submit again.
+    """
+
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    RETURNED_FOR_CORRECTION = "RETURNED_FOR_CORRECTION"
+    APPROVED = "APPROVED"
+    CONFIRMED = "CONFIRMED"
+    REJECTED = "REJECTED"
+    WITHDRAWN = "WITHDRAWN"
+
+
+#: An acknowledgement still in play: one of these on an indent stops another being
+#: submitted, and hides the Acknowledge button.
+OPEN_ACK_STATUSES = frozenset({
+    AckDocStatus.PENDING_APPROVAL.value,
+    AckDocStatus.RETURNED_FOR_CORRECTION.value,
+    AckDocStatus.APPROVED.value,
+})
+
+
 class MaterialDirection(str, Enum):
     INWARD = "INWARD"
     OUTWARD = "OUTWARD"
 
 
 __all__ = [
+    "AckDocStatus",
+    "OPEN_ACK_STATUSES",
     "AcknowledgmentStatus",
     "AllocationStatus",
     "ApprovalAction",

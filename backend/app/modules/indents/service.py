@@ -58,7 +58,7 @@ from app.modules.indents.enums import (
 )
 from app.modules.inventory.enums import LocationTier
 from app.shared.enums import WarehouseType
-from app.modules.indents import eligibility
+from app.modules.indents import eligibility, raise_for
 from app.modules.indents.models import Consolidation, Indent, IndentItem, StrSourceChange
 from app.modules.indents.schemas import (
     ACK_DAMAGE_REASONS, ACK_REJECTION_LABELS, IndentCreate, IndentItemIn, IndentUpdate,
@@ -402,12 +402,20 @@ async def create_indent(db: AsyncSession, data: IndentCreate, user) -> Indent:
     if missing:
         raise ValidationError(f"Unknown item ids: {sorted(missing)}")
 
+    # Raised FOR a position reporting to the raiser (2026-12-08). `subject` stands in
+    # for the requester everywhere the indent's context is read — eligibility, office,
+    # project, numbering, the monthly window — so the indent is that position's while
+    # `requested_by_*` stays the person who raised it. See `raise_for`.
+    target = await raise_for.resolve(
+        db, user, getattr(data, "raised_for_position_id", None), indent_type=indent_type)
+    subject = target.subject if target is not None else user
+
     # Role/region item tagging. Runs on the WRITE path, not only in the picker: the
     # picker narrows what is offered, but the request body carries whatever item id
     # the caller sent, so this is the check that decides (rule 6). No-op until an
     # administrator tags an item — see `eligibility` for why the default is open.
     await eligibility.assert_items_allowed(
-        db, user, [line.item_id for line in data.items])
+        db, subject, [line.item_id for line in data.items])
 
     # Ahead of next_number(): a rejected vehicle must not burn a document number.
     vehicle_id, vehicle_number = await _resolve_vehicle(
@@ -416,7 +424,7 @@ async def create_indent(db: AsyncSession, data: IndentCreate, user) -> Indent:
     # minted, for the same reason as the vehicle above.
     source = (await _resolve_str_source(db, getattr(data, "source_warehouse_id", None))
               if indent_type == IndentType.STR.value else None)
-    context = await _requester_context(db, user)
+    context = await _requester_context(db, subject)
     if source is not None:
         await assert_str_source_fits(db, source, await _draft_str_destination(db, context))
     # Whose paper it is on (2026-11-09): what HCM fixes for the raiser, else what the
@@ -425,14 +433,14 @@ async def create_indent(db: AsyncSession, data: IndentCreate, user) -> Indent:
     scope = None
     if getattr(data, "organization_id", None) or await org_scope.default_organisation(db):
         scope = await org_scope.resolve_for_raiser(
-            db, user, organization_id=data.organization_id,
+            db, subject, organization_id=data.organization_id,
             org_department_id=data.org_department_id, project_id=data.project_id,
             fiscal_year=data.fiscal_year)
 
     indent_date = utcnow().date()
     if indent_type == IndentType.MONTHLY.value:
         from app.platform.monthly_indent import service as monthly_indent_service
-        await monthly_indent_service.assert_can_submit_monthly(db, user)
+        await monthly_indent_service.assert_can_submit_monthly(db, subject)
         indent_date = await monthly_indent_service.local_today(db)
 
     total_qty = sum(line.quantity for line in data.items)
@@ -475,6 +483,7 @@ async def create_indent(db: AsyncSession, data: IndentCreate, user) -> Indent:
     )
     if scope is not None:
         org_scope.stamp_with_project(indent, scope)
+    raise_for.stamp(indent, target, user)
     db.add(indent)
     await db.flush()
 
@@ -493,7 +502,10 @@ async def create_indent(db: AsyncSession, data: IndentCreate, user) -> Indent:
         after={"status": indent.status, "total_items": indent.total_items,
                "indent_type": indent.indent_type,
                "vehicle_number": indent.vehicle_number,
-               "source_warehouse_name": indent.source_warehouse_name},
+               "source_warehouse_name": indent.source_warehouse_name,
+               **({"raised_for": f"{target.position_name}"
+                                 f" ({target.holder_name or 'vacant'})"}
+                  if target is not None else {})},
     )
     await notify_indent_status_event(
         db,
@@ -963,7 +975,9 @@ async def indent_access_condition(db: AsyncSession, user):
         Indent.requested_by_id == user.id,
         Indent.position_id == position_id,
     )
-    visible = [requester_scope]
+    # Raised for a reporting position (2026-12-08): the raiser in the hat they raised it
+    # in, and whoever holds the position it was raised for.
+    visible = [requester_scope, raise_for.raised_for_condition(Indent, user)]
 
     if _has_global_indent_read(scope_code, role_codes):
         visible.append(literal(True))
@@ -1061,6 +1075,19 @@ async def _receives_str(db: AsyncSession, indent: Indent, user) -> bool:
                StockTransferOrder.to_warehouse_id.in_(points))))
 
 
+async def can_receive(db: AsyncSession, indent: Indent, user) -> bool:
+    """May this login sign for (and file proof against) this indent's delivery?
+
+    Raised for a reporting position (2026-12-08): the holder of that position and the
+    raiser; when the position is vacant, the raiser alone (`raise_for.can_receive`).
+    Otherwise the raiser, or for an STR whoever holds the shelf it is bound for.
+    """
+    verdict = await raise_for.can_receive(db, indent, user)
+    if verdict is not None:
+        return verdict
+    return indent.requested_by_id == user.id or await _receives_str(db, indent, user)
+
+
 async def _indent_visibility(db: AsyncSession, user):
     """Both halves of "may this login read this indent": the access rule AND the rung.
 
@@ -1083,7 +1110,10 @@ async def _indent_visibility(db: AsyncSession, user):
     you narrow whose work you see, never whether you can do your own.
     """
     scm_stage = await _scm_stage_condition(db, user)
-    branches = [await indent_participant_condition(db, user)]
+    branches = [await indent_participant_condition(db, user),
+                # Raiser and holder of a raise-for indent are parties to it, so no rung
+                # may hide it from them (2026-12-08).
+                raise_for.raised_for_condition(Indent, user)]
     if scm_stage is not None:
         branches.append(scm_stage)
     branches.append(
@@ -2002,7 +2032,8 @@ async def update_indent(db: AsyncSession, indent_id: int, data: IndentUpdate, us
         # Same gate as create: an edit can introduce a line the requester may not ask
         # for, and it arrives by the same JSON route.
         await eligibility.assert_items_allowed(
-            db, user, [line.item_id for line in data.items])
+            db, await raise_for.subject_of_indent(db, indent, user),
+            [line.item_id for line in data.items])
         _validate_item_quantities(data.items)
         _validate_unique_item_ids(data.items)
         items_map = await _items_by_id(db, [l.item_id for l in data.items])
@@ -2284,9 +2315,11 @@ async def add_receipt_attachment(db: AsyncSession, indent_id: int, upload, *,
     # matches on the position the indent was raised in, which would stop somebody who
     # has since changed posts from confirming goods they themselves asked for.
     indent = await get_indent(db, indent_id)
-    if indent.requested_by_id != user.id and not await _receives_str(db, indent, user):
+    if not await can_receive(db, indent, user):
         raise PermissionError_(
             "Only the person who raised this indent can attach its delivery proof")
+    from app.modules.indents import acknowledgement_docs as _ack_docs
+    await _ack_docs.assert_proof_editable(db, indent.id)
     if indent.status not in _RECEIVABLE_STATUSES:
         raise ValidationError(
             f"{indent.indent_no} is not awaiting delivery (status {indent.status})")
@@ -2321,9 +2354,11 @@ async def delete_receipt_attachment(db: AsyncSession, attachment_id: int, user) 
     row = await attachments.require_attachment(
         db, attachment_id, entity_type=ACK_ENTITY_TYPE)
     indent = await get_indent(db, int(row.entity_id))
-    if indent.requested_by_id != user.id and not await _receives_str(db, indent, user):
+    if not await can_receive(db, indent, user):
         raise PermissionError_(
             "Only the person who raised this indent can remove its delivery proof")
+    from app.modules.indents import acknowledgement_docs as _ack_docs
+    await _ack_docs.assert_proof_editable(db, indent.id)
     if indent.status not in _RECEIVABLE_STATUSES:
         raise ValidationError(
             f"{indent.indent_no} is no longer awaiting delivery, so its delivery "
@@ -2495,29 +2530,40 @@ async def acknowledge_receipt(db: AsyncSession, indent_id: int,
                               remarks: str | None = None,
                               package_receipts: dict[int, dict] | None = None,
                               rejections: dict[int, list[dict]] | None = None) -> Indent:
-    """The requester confirms what physically reached them.
+    """The receiver states what physically reached them — as a DOCUMENT (2026-12-08).
 
     `lines` is what was ACCEPTED. `rejections` is what reached them and was not, by reason
     (2026-11-06): it counts as arrived — the goods are on the receiving shelf and a return
     is raised for them — but not as received, so the line stays owed.
 
-    This is the only thing that closes an indent. The warehouse issuing and dispatching
-    stock says the goods left; only the person who asked for them can say they arrived,
-    so `received_qty` is written here and nowhere else.
-
-    Receipts accumulate: 6 of 10 today and 4 next week are two acknowledgements against
-    the same line, which is how goods actually turn up. The status is recomputed from
-    the totals every time rather than stepped forward, so a correction cannot strand an
-    indent in the wrong state.
+    The statement is checked here exactly as it always was (`check_receipt`) and saved
+    as an `ind_acknowledgements` row. Where the project has an INDENT_ACKNOWLEDGEMENT
+    ladder it climbs it, and only once every rung has signed and the submitter has
+    confirmed is it applied (`apply_receipt`). With no ladder configured it is applied
+    now, which is exactly the behaviour before acknowledgements were approved.
     """
-    # Unscoped load, raiser-only gate — see add_receipt_attachment. Changing post must
+    from app.modules.indents import acknowledgement_docs
+
+    # Unscoped load, receiver gate — see add_receipt_attachment. Changing post must
     # not orphan the goods you are still waiting for.
     indent = await get_indent(db, indent_id)
-    # Or, for an STR, whoever holds the shelf it is bound for (2026-10-29).
-    if indent.requested_by_id != user.id and not await _receives_str(db, indent, user):
+    if not await can_receive(db, indent, user):
         raise PermissionError_(
             "Only the person who raised this indent, or the receiving point, can "
             "acknowledge its delivery")
+    return await acknowledgement_docs.submit(
+        db, indent, lines, user, condition=condition, remarks=remarks,
+        package_receipts=package_receipts or {}, rejections=rejections or {})
+
+
+async def check_receipt(db: AsyncSession, indent: Indent, lines: dict[int, Decimal],
+                        rejections: dict[int, list[dict]] | None = None) -> None:
+    """Every rule a receipt must pass, WITHOUT writing anything (2026-12-08).
+
+    Run when the acknowledgement is submitted, so the receiver is told what is wrong
+    while they are still standing at the goods, and again by `apply_receipt` when it is
+    finally applied. This is the one statement of the rules; nothing else re-states them.
+    """
     if indent.status not in _RECEIVABLE_STATUSES:
         raise ValidationError(
             f"{indent.indent_no} is not awaiting delivery (status {indent.status})")
@@ -2569,7 +2615,6 @@ async def acknowledge_receipt(db: AsyncSession, indent_id: int,
         # Imported here, not at module load: warehouse sits after indents in the chain.
         from app.modules.warehouse import service as _warehouse
         delivered = await _warehouse.delivered_by_indent_item(db, list(rejections))
-    before = {str(i.id): float(_d(i.received_quantity)) for i in indent.items}
     for line_id, quantity in lines.items():
         item = by_id.get(line_id)
         if item is None:
@@ -2597,10 +2642,38 @@ async def acknowledge_receipt(db: AsyncSession, indent_id: int,
             raise ValidationError(
                 f"{item.item_name or item.item_code}: {running} received is more than "
                 f"the {owed} approved. Acknowledge only what you were given.")
+
+
+async def apply_receipt(db: AsyncSession, indent: Indent, lines: dict[int, Decimal],
+                        user, *, condition: str | None = None,
+                        remarks: str | None = None,
+                        package_receipts: dict[int, dict] | None = None,
+                        rejections: dict[int, list[dict]] | None = None,
+                        ack_no: str | None = None) -> list[dict]:
+    """Make a receipt TRUE: received quantities, the receiving point's stock, the issues
+    and transport legs settled, returns raised for what was turned away (2026-12-08).
+
+    The body of what one Acknowledge press used to do, unchanged, run when the
+    acknowledgement document is confirmed (or at once where no ladder is configured).
+    Does not commit — the caller commits it together with the document's own change.
+
+    Receipts accumulate: 6 of 10 today and 4 next week are two acknowledgements against
+    the same line, which is how goods actually turn up. The status is recomputed from
+    the totals every time rather than stepped forward, so a correction cannot strand an
+    indent in the wrong state. Returns the returns it raised.
+    """
+    await check_receipt(db, indent, lines, rejections)
+    rejections = {k: v for k, v in (rejections or {}).items() if v}
+    by_id = {item.id: item for item in indent.items}
+    before = {str(i.id): float(_d(i.received_quantity)) for i in indent.items}
+    for line_id, quantity in lines.items():
+        item = by_id[line_id]
+        rejected_now = sum((_d(r["quantity"]) for r in rejections.get(line_id, [])), ZERO)
+        running = _d(item.received_quantity) + _d(quantity)
         item.received_quantity = running
         if rejected_now > 0:
             item.rejected_quantity = _d(item.rejected_quantity) + rejected_now
-        if running >= owed:
+        if running >= owed_quantity(item):
             item.status = IndentItemStatus.ISSUED.value
 
     indent.status = _fulfilment_status(indent.items)
@@ -2659,6 +2732,7 @@ async def acknowledge_receipt(db: AsyncSession, indent_id: int,
         action=AuditAction.UPDATE, actor=user,
         before=before,
         after={"status": indent.status,
+               **({"acknowledgement": ack_no} if ack_no else {}),
                **({"acknowledged_issues": ", ".join(signed)} if signed else {}),
                **({"package_receipts": "; ".join(package_notes)} if package_notes else {}),
                **({"rejected": rejection_remark(groups),
@@ -2666,11 +2740,7 @@ async def acknowledge_receipt(db: AsyncSession, indent_id: int,
                   if groups else {}),
                **{str(i.id): float(_d(i.received_quantity)) for i in indent.items}},
     )
-    await db.commit()
-    await db.refresh(indent)
-    result = await _attach_capabilities(db, indent, user)
-    result.receipt_returns = receipt_returns
-    return result
+    return receipt_returns
 
 
 async def act_on_indent(db: AsyncSession, indent_id: int, action: ApprovalAction,

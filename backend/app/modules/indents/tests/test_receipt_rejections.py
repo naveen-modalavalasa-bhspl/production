@@ -13,6 +13,7 @@ from pydantic import ValidationError as SchemaError
 
 from app.core.exceptions import ValidationError
 from app.modules.indents import hooks, service
+from app.modules.indents.tests import _ack_stubs
 from app.modules.indents.schemas import (
     ACK_DAMAGE_REASONS, ACK_REJECTION_LABELS, AcknowledgeLineIn, ReceiptRejectionIn,
 )
@@ -135,6 +136,7 @@ def stub(monkeypatch):
     from app.modules.warehouse import service as warehouse_service
 
     def _stub(indent, photos, *, delivered=None, raised=None):
+        _ack_stubs.no_ladder(monkeypatch)
         monkeypatch.setattr(service, "get_indent", AsyncMock(return_value=indent))
         monkeypatch.setattr(service.attachments, "list_attachments", AsyncMock(return_value=photos))
         confirm = AsyncMock(return_value=[])

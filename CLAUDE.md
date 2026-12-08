@@ -229,6 +229,49 @@ check; and `create_mr_from_shortfall` deduplicates per indent **line**, not per 
 — per indent was enough while a shortage was raised once, and rounds of serving mean a
 later shortage on the same indent is a different shortage that was being dropped.
 
+### Raise for a reporting post; an acknowledgement is a document with a ladder (2026-12-08)
+
+**Raise for** (`indents/raise_for.py`, permission `indent.create_for_reportee`, ticked per
+Job Profile). A login holding it may raise an indent for ANY position under theirs in the
+reporting tree (`parent_position_id`, breadth first), vacant ones included.
+`IndentCreate.raised_for_position_id`; `GET /api/indents/options/raise-for` serves the
+list (self first, then by depth, with holder, reports-to and delivery point). Never on an
+STR. The indent then belongs to the TARGET: `position_id`, delivery point, ladder, project,
+numbering, item eligibility and the monthly window all read a stand-in `subject` for the
+target post (`raise_for.subject_for`). Stamped: `raised_for_position_*`,
+`raised_for_employee_*`, `raised_by_position_*` (migration `e2a4c6e8b0d1`). The raiser keeps
+sight of it through `raised_by_position_id` (`raised_for_condition`, ORed into both
+visibility functions). **Who may receive** (`raise_for.can_receive`, used by acknowledge and
+the receipt-photo routes): the raiser, or the post's holder; while it is vacant, the raiser
+alone. The issued-to on the warehouse side defaults to the holder.
+
+**The acknowledgement document** (`indents/acknowledgement_docs.py`, `ind_acknowledgements`
++ `_items`, `DocType.INDENT_ACKNOWLEDGEMENT`, series `indent_acknowledgement` / `ACK`).
+`acknowledge_receipt` now SUBMITS one: `check_receipt` validates with no writes, the
+counts are frozen on the document, then `ladder.find_ladder(project, INDENT_ACKNOWLEDGEMENT)`:
+- **No ladder → applied at once** (`apply_receipt`, status CONFIRMED). Exactly the old
+  behaviour; every project today.
+- **A ladder → PENDING_APPROVAL** through `engine.start` (rungs below the raiser skip).
+  Approvers (`indent.acknowledge.approve`, inherits `indent.approve`) approve, return
+  (always to the submitter) or reject on `/indents/acknowledgement-approvals/:id`.
+  **Quantities are NOT editable by anyone (decided)**; return or withdraw is the way to
+  recount. When the last rung signs it is APPROVED and **nothing has moved yet**: the
+  SUBMITTER presses Confirm (`/confirm`), and only that press writes received quantities,
+  stock, returns and the warehouse auto-acknowledgement (`apply_receipt`).
+- One open acknowledgement per indent (`OPEN_ACK_STATUSES`), checked under the indent row
+  lock. While one is open the receipt rows serve `open_acknowledgement` and
+  `can_acknowledge = false`, and the screen draws no Acknowledge button at all
+  (`AckDocStatusCard` instead). Receipt photos are FROZEN while PENDING/APPROVED
+  (`assert_proof_editable`) — they are what the approvers signed against.
+- Withdraw (submitter, any open state) and reject end it with nothing applied; the receipt
+  opens again. Resubmit (after a return) re-checks the same counts.
+Screens: `RaiseForPicker` (indent form), `AckDocStatusCard` (receipt page),
+`AcknowledgementApprovalPage`, all presses optimistic through `useAckDocAction` (rolled
+back on refusal). Rules are pure in `components/raiseFor.ts` and `components/ackDoc.ts`.
+Tests: `indents/tests/test_raise_for_and_ack_docs.py`, `raiseFor.test.tsx`,
+`ackDoc.test.ts`, `ackDocOptimistic.test.tsx`. Two mock-based receipt suites stub the
+document layer through `tests/_ack_stubs.no_ladder`.
+
 ### Every GRN line has a price; acknowledged goods can be invoiced (2026-12-05)
 
 - **GRN price** (`warehouse.service._apply_receipt_lines`, `_po_line_rates`): a line the

@@ -12,6 +12,7 @@ import pytest
 
 from app.core.exceptions import ValidationError
 from app.modules.indents import service
+from app.modules.indents.tests import _ack_stubs
 from app.shared.enums import IndentStatus
 
 
@@ -86,6 +87,7 @@ def stub(monkeypatch):
     from app.modules.warehouse import service as warehouse_service
 
     def _stub(indent, photos):
+        _ack_stubs.no_ladder(monkeypatch)
         monkeypatch.setattr(service, "get_indent", AsyncMock(return_value=indent))
         monkeypatch.setattr(service.attachments, "list_attachments",
                             AsyncMock(return_value=photos))

@@ -208,7 +208,9 @@ def current_period(policy: str | None, now: datetime | None = None) -> str | Non
 _DEFAULT_PREFIXES = {"indent": "IND",
                      # A monthly indent is numbered apart from an ordinary one, so the two
                      # never read alike on paper (2026-11-09).
-                     "monthly_indent": "MI-IND", "mr": "MR", "po": "PO", "grn": "GRN",
+                     "monthly_indent": "MI-IND", "mr": "MR",
+                     # A receipt approved before it counts (2026-12-08).
+                     "indent_acknowledgement": "ACK", "po": "PO", "grn": "GRN",
                      "issue": "ISS", "gatepass": "GP",
                      # Warehouse. Named here because the three-letter fallback reads
                      # badly for the two-word types ("WH_" for WH_ISSUE, "PUR" for

@@ -64,6 +64,16 @@ export interface Indent {
   needs_vehicle_and_sac?: boolean | null;
   requested_by_id?: number | null;
   requested_by_name?: string | null;
+  /** Raised on behalf of a reporting position (2026-12-08). Null on an indent a
+   *  person raised for their own post. */
+  raised_for_position_id?: number | null;
+  raised_for_position_name?: string | null;
+  raised_for_employee_id?: number | null;
+  raised_for_employee_name?: string | null;
+  raised_by_position_id?: number | null;
+  raised_by_position_name?: string | null;
+  /** The acknowledgement currently open on this indent, if any. */
+  acknowledgement?: AckDocSummary | null;
   position_id?: number | null;
   position_name?: string | null;
   department_id?: number | null;
@@ -150,6 +160,8 @@ export interface IndentListRow {
   indent_no: string;
   indent_type?: IndentType | string;
   requested_by_name?: string | null;
+  raised_for_position_name?: string | null;
+  raised_for_employee_name?: string | null;
   department_name?: string | null;
   region_id?: number | null;
   region_name?: string | null;
@@ -446,6 +458,12 @@ export interface Acknowledgement {
   priority?: string | null;
   project_name?: string | null;
   can_acknowledge: boolean;
+  /** An acknowledgement already submitted and not yet ended (2026-12-08). While it
+   *  is set, `can_acknowledge` is false and the screen shows its state instead. */
+  open_acknowledgement?: AckDocSummary | null;
+  requested_by_name?: string | null;
+  raised_for_position_name?: string | null;
+  raised_for_employee_name?: string | null;
   lines: AcknowledgementLine[];
   shipments: ShipmentTrack[];
 }
@@ -504,6 +522,8 @@ export interface IndentCreate {
   vehicle_id?: number | null;
   /** Required on an STR: where the stock should come from. */
   source_warehouse_id?: number | null;
+  /** Raise for a position reporting to mine (`indent.create_for_reportee`). */
+  raised_for_position_id?: number | null;
   remarks?: string | null;
   items: {
     item_id: number; quantity: number; remarks?: string;
@@ -686,4 +706,128 @@ export interface AckInvoice {
   gst_total: number | string;
   grand_total: number | string;
   unpriced_lines: number;
+}
+
+// --------------------------------------------------------------------------- //
+// Raise for a reporting position (2026-12-08)
+// --------------------------------------------------------------------------- //
+
+export interface RaiseForPoint {
+  warehouse_id: number;
+  warehouse_code?: string | null;
+  warehouse_name?: string | null;
+  warehouse_type?: string | null;
+  tier_label?: string | null;
+}
+
+export interface RaiseForOption {
+  position_id: number;
+  position_name?: string | null;
+  role_name?: string | null;
+  holder_id?: number | null;
+  holder_name?: string | null;
+  holder_code?: string | null;
+  is_self: boolean;
+  is_vacant: boolean;
+  /** Levels below the raiser's own position (0 = the raiser). */
+  depth: number;
+  reports_to_position_id?: number | null;
+  reports_to_position_name?: string | null;
+  office_name?: string | null;
+  department_name?: string | null;
+  delivery_point?: RaiseForPoint | null;
+}
+
+export interface RaiseForOptions {
+  can_raise_for_others: boolean;
+  reporting_total: number;
+  items: RaiseForOption[];
+}
+
+// --------------------------------------------------------------------------- //
+// Acknowledgement documents (2026-12-08)
+// --------------------------------------------------------------------------- //
+
+export type AckDocStatus =
+  | "PENDING_APPROVAL" | "RETURNED_FOR_CORRECTION" | "APPROVED"
+  | "CONFIRMED" | "REJECTED" | "WITHDRAWN";
+
+export interface AckDocSummary {
+  id: number;
+  ack_no: string;
+  indent_id: number;
+  indent_no?: string | null;
+  status: AckDocStatus | string;
+  total_lines: number;
+  accepted_qty: number;
+  rejected_qty: number;
+  submitted_by_id?: number | null;
+  submitted_by_name?: string | null;
+  submitted_position_name?: string | null;
+  current_stage_name?: string | null;
+  current_approver_name?: string | null;
+  approved_at?: string | null;
+  decided_by_name?: string | null;
+  decision_comments?: string | null;
+  confirmed_at?: string | null;
+  confirmed_by_name?: string | null;
+  created_at: string;
+  can_confirm: boolean;
+  can_withdraw: boolean;
+  can_resubmit: boolean;
+}
+
+export interface AckDocItem {
+  id: number;
+  indent_item_id: number;
+  item_code?: string | null;
+  item_name?: string | null;
+  uom_code?: string | null;
+  received_qty: number;
+  rejected_qty: number;
+  rejections?: { reason?: string; quantity: number; comment?: string }[] | null;
+  package_receipts?: Record<string, number> | null;
+  approved_quantity?: number | null;
+  already_received?: number | null;
+}
+
+export type AckStepState =
+  | "done" | "current" | "upcoming" | "skipped" | "rejected" | "returned";
+
+export interface AckLadderStep {
+  sequence: number;
+  stage_name?: string | null;
+  approver_names: string[];
+  state: AckStepState | string;
+  actor_name?: string | null;
+  acted_at?: string | null;
+  comments?: string | null;
+}
+
+export interface AckHistoryEvent {
+  stage_name?: string | null;
+  actor_name?: string | null;
+  actor_position?: string | null;
+  action: string;
+  comments?: string | null;
+  acted_at?: string | null;
+}
+
+export interface AckDoc extends AckDocSummary {
+  condition?: string | null;
+  remarks?: string | null;
+  project_name?: string | null;
+  indent_type?: string | null;
+  indent_status?: string | null;
+  requested_by_name?: string | null;
+  raised_for_position_name?: string | null;
+  raised_for_employee_name?: string | null;
+  delivery_point_name?: string | null;
+  items: AckDocItem[];
+  ladder: AckLadderStep[];
+  history: AckHistoryEvent[];
+  photo_count: number;
+  can_approve: boolean;
+  can_reject: boolean;
+  can_return: boolean;
 }

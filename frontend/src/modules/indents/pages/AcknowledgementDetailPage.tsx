@@ -13,9 +13,11 @@ import {
 } from "lucide-react";
 import { tripProgressText, tripStopLabel } from "../components/tripLeg";
 import {
-  Button, Can, Card, EmptyState, ErrorBanner, Input, PageHeader, SharedAttachmentViewer,
+  Button, Can, Card, EmptyState, ErrorBanner, Input, PageHeader, SharedAttachmentViewer, useToast,
 } from "@/shared/components";
 import { AckInvoiceModal } from "../components/AckInvoiceModal";
+import { AckDocStatusCard } from "../components/AckDocPanels";
+import { isOpenAck } from "../components/ackDoc";
 import { hasAcknowledgedGoods } from "../components/ackInvoice";
 import { alerts } from "@/modules/alerts";
 import {
@@ -29,7 +31,7 @@ import { indentApi, indentKeys, receiptApi, useIndentAccountScope, type ReceiptK
 import { cancelIndentReceiptReads, commitConfirmedIndentReceipt } from "../receiptRefresh";
 import type {
   AcknowledgeLine, Acknowledgement, AcknowledgementLine, AcknowledgementPackageQuantity, Indent,
-  RaiserTracking, ReceiptAttachment, ReceiptReturn, ShipmentTrack,
+  RaiserTracking, ReceiptAttachment, ReceiptReturn, ShipmentTrack, AckDocSummary,
 } from "../types";
 import {
   BILL, PHOTO, STAGE, STAGE_HINT, TRACKING, dayStamp, lineStage, neededBy, onOrder, qty,
@@ -383,6 +385,7 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
 }) {
   // The invoice for what is already signed for (2026-12-05).
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const toast = useToast();
   // What was ACCEPTED, per item per package. It starts at everything sent; what is not
   // received is, by definition, returned - there is no third "missing" bucket.
   const [received, setReceived] = useState<Record<string, string>>(() =>
@@ -393,7 +396,7 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
   const [packChecks, setPackChecks] = useState<Record<string, PackageCheck>>({});
   // "Is it damaged?", keyed by the consignment's or the package's own proof scope.
   const [damage, setDamage] = useState<Record<string, DamageAnswer>>({});
-  const [wizardOpen, setWizardOpen] = useState(() => row.lines.some((line) => receivable(line) > 0));
+  const [wizardOpen, setWizardOpen] = useState(() => !isOpenAck(row.open_acknowledgement) && row.lines.some((line) => receivable(line) > 0));
   const [wizardIndex, setWizardIndex] = useState(0);
   // Labels for what was RECEIVED on one consignment (2026-10-28) - never what was sent.
   const [labelDispatch, setLabelDispatch] = useState<number | null>(null);
@@ -453,6 +456,21 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
     onMutate: () => (kind === "indent"
       ? cancelIndentReceiptReads(qc, accountScope, row.indent_id) : undefined),
     onSuccess: async (updated) => {
+      // Where the project's ladder asks for approval, the press SUBMITTED a document
+      // and nothing moved yet. Hold the row at once — the button disappears on this
+      // frame, before the list comes back — and stay, so the card can say what next.
+      const opened = (updated as { acknowledgement?: AckDocSummary | null } | null)?.acknowledgement;
+      if (kind === "indent" && isOpenAck(opened)) {
+        qc.setQueriesData<Acknowledgement[]>({ queryKey: ["indent-acknowledgements"] }, (rows) =>
+          rows?.map((item) => item.indent_id === row.indent_id
+            ? { ...item, open_acknowledgement: opened, can_acknowledge: false } : item));
+        setWizardOpen(false);
+        toast.success(`${opened!.ack_no} sent for approval${opened!.current_approver_name ? ` to ${opened!.current_approver_name}` : ""}. Stock moves once it is approved and you confirm.`);
+        void qc.invalidateQueries({ queryKey: ["indent-acknowledgements"] });
+        void qc.invalidateQueries({ queryKey: ["approvals"] });
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
       if (kind === "indent") {
         await commitConfirmedIndentReceipt(qc, accountScope, updated as Indent);
       }
@@ -496,7 +514,12 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
   const photosOf = (line: ReceiptPackageLine, packKey: string) =>
     photosByScope.get(itemProofScope(line.indent_item_id, packKey)) ?? [];
   const bills = allAttachments.filter((file) => attachmentBase(file.doc_category) === BILL);
-  const anythingToConfirm = row.lines.some((line) => receivable(line) > 0);
+  // An acknowledgement already submitted and still open holds the receipt
+  // (2026-12-08): nothing more may be acknowledged until it ends, so the steps and the
+  // Acknowledge button are not drawn at all — the status card says why.
+  const openAck = kind === "indent" && isOpenAck(row.open_acknowledgement)
+    ? row.open_acknowledgement! : null;
+  const anythingToConfirm = !openAck && row.lines.some((line) => receivable(line) > 0);
   const waiting = row.lines.reduce((sum, line) => sum + receivable(line), 0);
   const nothingSentYet = row.lines.every((line) => line.dispatched_quantity <= 0);
   // A leg booked but not yet released by logistics: the goods are still in the yard,
@@ -726,8 +749,20 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
       {labelDispatch !== null && <DocLabelsDialog open={labelDispatch !== null} onClose={() => setLabelDispatch(null)}
                        doc={labelDispatch !== null ? { type: "RECEIPT", id: labelDispatch } : null} />}
 
+      {openAck && (
+        <AckDocStatusCard
+          summary={openAck}
+          onConfirmed={(ack) => {
+            void alerts.success("issue.acknowledged", { number: row.indent_no });
+            if (Number(ack.rejected_qty) > 0) qc.invalidateQueries({ queryKey: ["returns"] });
+            onDone();
+          }}
+        />
+      )}
+
       <ReceiptHeader
         row={row}
+        heldBy={openAck}
         waiting={waiting}
         anythingToConfirm={anythingToConfirm}
         nothingSentYet={nothingSentYet}
@@ -792,7 +827,9 @@ function AcknowledgementDetail({ row, kind, onDone, accountScope, qc, backTo, ba
               {anythingToConfirm
                 ? blocker
                   ?? `Ready to acknowledge: ${qty(receivingSummary.quantity)} received across ${receivingSummary.lines} item${receivingSummary.lines === 1 ? "" : "s"}${receivingSummary.returned > 0 ? `, ${qty(receivingSummary.returned)} returned` : ""}`
-                : heldLeg
+                : openAck
+                  ? `${openAck.ack_no} is open — nothing more can be acknowledged until it is confirmed, withdrawn or rejected.`
+                  : heldLeg
                   ? `Nothing to acknowledge yet — shipment ${heldLeg.tr_no} is ${heldLeg.status.replace(/_/g, " ").toLowerCase()} and has not left the warehouse. Logistics must dispatch it first.`
                   : "Nothing to acknowledge."}
             </span>
@@ -1392,8 +1429,9 @@ function sentenceList(parts: string[]) {
  * strip, the sheet's checklist, the footer). The rail says the first and the sheet
  * says the second; this says only what nothing else on the page does.
  */
-function ReceiptHeader({ row, waiting, anythingToConfirm, nothingSentYet, children }: {
+function ReceiptHeader({ row, waiting, anythingToConfirm, nothingSentYet, heldBy, children }: {
   row: Acknowledgement;
+  heldBy?: AckDocSummary | null;
   waiting: number;
   anythingToConfirm: boolean;
   nothingSentYet: boolean;
@@ -1427,7 +1465,9 @@ function ReceiptHeader({ row, waiting, anythingToConfirm, nothingSentYet, childr
             </>
           ) : (
             <div className="text-sm text-body">
-              {nothingSentYet
+              {heldBy
+                ? `Held in ${heldBy.ack_no}`
+                : nothingSentYet
                 ? "Nothing has been sent to you yet."
                 : "Everything sent to you is already received."}
             </div>

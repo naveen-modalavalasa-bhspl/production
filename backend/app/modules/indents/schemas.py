@@ -44,6 +44,10 @@ class IndentCreate(OrgScopeIn):
     #: A Stock Transfer Request's source point (2026-11-04) — required on an STR,
     #: ignored on an indent.
     source_warehouse_id: int | None = None
+    #: Raise this indent FOR a position reporting to yours (2026-12-08). Omitted, or
+    #: your own position, means an indent of your own. Needs
+    #: `indent.create_for_reportee`; refused on an STR.
+    raised_for_position_id: int | None = None
     remarks: str | None = None
     items: Annotated[list[IndentItemIn], DocumentLines]
 
@@ -185,6 +189,14 @@ class IndentOut(OrgScopeOut):
     requested_by_name: str | None = None
     position_id: int | None = None
     position_name: str | None = None
+    #: Raised for a reporting position (2026-12-08): the position, its holder when it
+    #: was raised (None = vacant), and the hat the raiser filled it in.
+    raised_for_position_id: int | None = None
+    raised_for_position_name: str | None = None
+    raised_for_employee_id: int | None = None
+    raised_for_employee_name: str | None = None
+    raised_by_position_id: int | None = None
+    raised_by_position_name: str | None = None
     department_id: int | None = None
     department_name: str | None = None
     office_id: int | None = None
@@ -214,6 +226,9 @@ class IndentOut(OrgScopeOut):
     #: The returns an acknowledgement just raised for goods it did not accept (2026-11-06).
     #: Only set on the response to that acknowledgement; empty everywhere else.
     receipt_returns: list[dict] = Field(default_factory=list)
+    #: The acknowledgement document just submitted (2026-12-08) — set only on the
+    #: response to an Acknowledge press, so the screen can say "sent for approval".
+    acknowledgement: "AckDocSummary | None" = None
     correction_owner: CorrectionOwnerOut | None = None
     returned_from_stage: str | None = None
     resubmit_target_stage: str | None = None
@@ -232,6 +247,8 @@ class IndentListRow(BaseModel):
     indent_no: str
     indent_type: str = IndentType.REGULAR.value
     requested_by_name: str | None = None
+    raised_for_position_name: str | None = None
+    raised_for_employee_name: str | None = None
     department_name: str | None = None
     region_id: int | None = None
     region_name: str | None = None
@@ -568,6 +585,14 @@ class AcknowledgementRow(BaseModel):
     priority: str | None = None
     project_name: str | None = None
     can_acknowledge: bool = False
+    #: The acknowledgement still in play on this indent (2026-12-08): waiting on an
+    #: approver, returned to its submitter, or approved and waiting to be confirmed.
+    #: While there is one, `can_acknowledge` is False and no second may be submitted.
+    open_acknowledgement: "AckDocSummary | None" = None
+    #: Raised for a reporting position: who it is for, and who raised it.
+    raised_for_position_name: str | None = None
+    raised_for_employee_name: str | None = None
+    requested_by_name: str | None = None
     #: Returns raised by the acknowledgement that produced this row (2026-11-06).
     receipt_returns: list[dict] = Field(default_factory=list)
     lines: list[AcknowledgementLineRow] = []
@@ -651,3 +676,149 @@ class IndentJourneyOut(BaseModel):
     @field_serializer("created_at", when_used="json")
     def serialize_datetime(self, value: datetime):
         return _utc_iso(value)
+
+
+# --------------------------------------------------------------------------- #
+# Raise for a reporting position (2026-12-08)
+# --------------------------------------------------------------------------- #
+
+class RaiseForPoint(BaseModel):
+    warehouse_id: int
+    warehouse_code: str | None = None
+    warehouse_name: str | None = None
+    warehouse_type: str | None = None
+    tier_label: str | None = None
+
+
+class RaiseForOption(BaseModel):
+    position_id: int
+    position_name: str | None = None
+    role_name: str | None = None
+    holder_id: int | None = None
+    holder_name: str | None = None
+    holder_code: str | None = None
+    is_self: bool = False
+    is_vacant: bool = False
+    #: Levels below the raiser's own position (0 = the raiser).
+    depth: int = 0
+    reports_to_position_id: int | None = None
+    reports_to_position_name: str | None = None
+    office_name: str | None = None
+    department_name: str | None = None
+    delivery_point: RaiseForPoint | None = None
+
+
+class RaiseForOptionsOut(BaseModel):
+    can_raise_for_others: bool
+    reporting_total: int = 0
+    items: list[RaiseForOption]
+
+
+# --------------------------------------------------------------------------- #
+# Acknowledgement documents (2026-12-08)
+# --------------------------------------------------------------------------- #
+
+class AckDocSummary(BaseModel):
+    """One acknowledgement, as a list row or a banner shows it."""
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    ack_no: str
+    indent_id: int
+    indent_no: str | None = None
+    status: str
+    total_lines: int = 0
+    accepted_qty: float = 0
+    rejected_qty: float = 0
+    submitted_by_id: int | None = None
+    submitted_by_name: str | None = None
+    submitted_position_name: str | None = None
+    current_stage_name: str | None = None
+    current_approver_name: str | None = None
+    approved_at: datetime | None = None
+    decided_by_name: str | None = None
+    decision_comments: str | None = None
+    confirmed_at: datetime | None = None
+    confirmed_by_name: str | None = None
+    created_at: datetime
+    #: For THIS login: the submitter may confirm an approved one, withdraw an open one,
+    #: resubmit a returned one.
+    can_confirm: bool = False
+    can_withdraw: bool = False
+    can_resubmit: bool = False
+
+    @field_serializer("approved_at", "confirmed_at", "created_at", when_used="json")
+    def serialize_datetime(self, value: datetime | None):
+        return _utc_iso(value)
+
+
+class AckDocItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    indent_item_id: int
+    item_code: str | None = None
+    item_name: str | None = None
+    uom_code: str | None = None
+    received_qty: float = 0
+    rejected_qty: float = 0
+    rejections: list[dict] | None = None
+    package_receipts: dict | None = None
+    #: The indent line around it, read now: what was approved and is already received.
+    approved_quantity: float | None = None
+    already_received: float | None = None
+
+
+class AckLadderStep(BaseModel):
+    """One rung of the acknowledgement's frozen ladder, with how far it has got."""
+    sequence: int
+    stage_name: str | None = None
+    approver_names: list[str] = Field(default_factory=list)
+    #: done | current | upcoming | skipped | rejected | returned
+    state: str
+    actor_name: str | None = None
+    acted_at: datetime | None = None
+    comments: str | None = None
+
+    @field_serializer("acted_at", when_used="json")
+    def serialize_datetime(self, value: datetime | None):
+        return _utc_iso(value)
+
+
+class AckHistoryEvent(BaseModel):
+    stage_name: str | None = None
+    actor_name: str | None = None
+    actor_position: str | None = None
+    action: str
+    comments: str | None = None
+    acted_at: datetime | None = None
+
+    @field_serializer("acted_at", when_used="json")
+    def serialize_datetime(self, value: datetime | None):
+        return _utc_iso(value)
+
+
+class AckDocOut(AckDocSummary):
+    condition: str | None = None
+    remarks: str | None = None
+    project_name: str | None = None
+    indent_type: str | None = None
+    indent_status: str | None = None
+    requested_by_name: str | None = None
+    raised_for_position_name: str | None = None
+    raised_for_employee_name: str | None = None
+    delivery_point_name: str | None = None
+    items: list[AckDocItemOut] = Field(default_factory=list)
+    ladder: list[AckLadderStep] = Field(default_factory=list)
+    history: list[AckHistoryEvent] = Field(default_factory=list)
+    photo_count: int = 0
+    #: Is it THIS login's turn to sign it?
+    can_approve: bool = False
+    can_reject: bool = False
+    can_return: bool = False
+
+
+class AckDecisionIn(BaseModel):
+    comments: str | None = Field(default=None, max_length=500)
+
+
+IndentOut.model_rebuild()
+AcknowledgementRow.model_rebuild()

@@ -29,6 +29,14 @@ APPROVAL_TRAIL_VIEW_ALL = "approval.trail.view_all"
 # service also checks the actor raised the indent, because this is the one step nobody
 # else can perform on their behalf.
 INDENT_ACKNOWLEDGE = "indent.acknowledge"
+# Raising an indent FOR a position that reports to yours (2026-12-08): a District
+# Manager raises for a LIP under them, and the indent is that position's — its
+# delivery point, its approval ladder, its project. Ticked per job profile on
+# Settings > Job Profiles; never inherited, so nobody has it until an admin says so.
+INDENT_CREATE_FOR_REPORTEE = "indent.create_for_reportee"
+# Signing an indent acknowledgement on its approval ladder (2026-12-08). Inherits
+# `indent.approve` on first insert: whoever signs indents today signs their receipts.
+INDENT_ACK_APPROVE = "indent.acknowledge.approve"
 # Generating (viewing and downloading) the invoice for goods a site has acknowledged,
 # in part or in full (2026-12-05). A new capability: granted on Settings > Roles,
 # never inherited, so the button appears only where an admin ticks it.
@@ -367,6 +375,10 @@ ALL_PERMISSIONS: list[Perm] = [
          "Read every stage of an approval trail"),
     Perm(INDENT_ACKNOWLEDGE, "indents", "indent", "acknowledge",
          "Acknowledge receipt of indent goods"),
+    Perm(INDENT_CREATE_FOR_REPORTEE, "indents", "indent", "create_for_reportee",
+         "Raise indents for positions that report to yours"),
+    Perm(INDENT_ACK_APPROVE, "indents", "indent_acknowledgement", "approve",
+         "Approve or reject an indent acknowledgement"),
     Perm(INDENT_INVOICE, "indents", "indent", "invoice",
          "Generate the invoice for acknowledged goods"),
     Perm(INDENT_VIEW_FULFILMENT, "indents", "indent", "view_fulfilment",
@@ -668,6 +680,9 @@ INHERITS_GRANTS_FROM: dict[str, str] = {
     STOCK_TRANSFER_QC: QC_OUTWARD_CREATE,
     STOCK_TRANSFER_QC_APPROVE: QC_OUTWARD_APPROVE,
     STOCK_TRANSFER_RECEIVE: INDENT_ACKNOWLEDGE,
+    # An acknowledgement climbs a ladder like the indent it closes; the people who
+    # sign indents are the people who sign their receipts.
+    INDENT_ACK_APPROVE: INDENT_APPROVE,
     MOVEMENT_INSPECT: MOVEMENT_CREATE,
     MOVEMENT_COMPLETE: MOVEMENT_CREATE,
     # Splitting is a way of DOING the issue, not a new authority over it: whoever

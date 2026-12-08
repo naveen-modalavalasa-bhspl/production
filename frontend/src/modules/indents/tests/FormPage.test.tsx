@@ -51,6 +51,8 @@ vi.mock("../api", async () => {
         scope: { employeeId: number | null; activePositionId: number | null },
         search = "",
       ) => [...scoped(scope), "vehicles", search] as const,
+      raiseFor: (scope: { employeeId: number | null; activePositionId: number | null }) =>
+        ["indents-module", scope.employeeId, scope.activePositionId, "raise-for"],
       strSources: (scope: { employeeId: number | null; activePositionId: number | null }) =>
         [...scoped(scope), "str-sources"] as const,
       bomChoices: (scope: { employeeId: number | null; activePositionId: number | null }) =>
@@ -83,6 +85,7 @@ vi.mock("../api", async () => {
         { id: 78, code: "TS09-XX-1000", name: "TS09-XX-1000" },
       ])),
       strSources: vi.fn(() => Promise.resolve([])),
+      raiseForOptions: vi.fn(() => Promise.resolve({ can_raise_for_others: false, reporting_total: 0, items: [] })),
       create: vi.fn(() => Promise.resolve({
         id: 42,
         indent_no: "IND/2026/0042",

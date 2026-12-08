@@ -60,6 +60,7 @@ logger = logging.getLogger(__name__)
 MODULE_BY_DOC_TYPE: dict[str, str] = {
     DocType.INDENT.value: "Indents",
     DocType.MONTHLY_INDENT.value: "Indents",
+    DocType.INDENT_ACKNOWLEDGEMENT.value: "Indents",
     DocType.ALLOCATION.value: "Inventory",
     DocType.OWN_STOCK_ALLOCATION.value: "Inventory",
     DocType.OWN_STOCK_ISSUE.value: "Warehouse",
@@ -99,6 +100,7 @@ MODULE_BY_DOC_TYPE: dict[str, str] = {
 DOC_TYPE_LABEL: dict[str, str] = {
     DocType.INDENT.value: "Indent",
     DocType.MONTHLY_INDENT.value: "Monthly Indent",
+    DocType.INDENT_ACKNOWLEDGEMENT.value: "Indent Acknowledgement (goods received)",
     DocType.ALLOCATION.value: "Stock Allocation",
     DocType.OWN_STOCK_ALLOCATION.value: "Stock Allocation (from your own point)",
     DocType.OWN_STOCK_ISSUE.value: "Material Issue (from your own point)",

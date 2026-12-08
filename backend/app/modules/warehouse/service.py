@@ -7966,7 +7966,9 @@ async def create_fulfilment_drafts_for_allocation(db: AsyncSession, alloc, user)
     # with "Issued to" named instead of blank; the store can still change it.
     from app.modules.indents.models import Indent
     indent = await db.get(Indent, alloc.indent_id) if alloc.indent_id else None
-    issued_to_id = getattr(indent, "requested_by_id", None) if indent else None
+    # Raised for a reporting position (2026-12-08): the goods are for whoever held it.
+    issued_to_id = ((getattr(indent, "raised_for_employee_id", None)
+                     or getattr(indent, "requested_by_id", None)) if indent else None)
     # The indent already named the vehicle it is going out on. Same rule as the
     # person: default it in, leave it typeable.
     vehicle_id = getattr(indent, "vehicle_id", None) if indent else None
@@ -12229,7 +12231,8 @@ async def _forward_drafts(db: AsyncSession, *, warehouse_id: int, source_no: str
             warehouse_id=warehouse_id,
             department_id=indent.department_id,
             project_id=indent.project_id,
-            issued_to_id=indent.requested_by_id,
+            issued_to_id=(getattr(indent, "raised_for_employee_id", None)
+                          or indent.requested_by_id),
             remarks=f"Forwarded from {source_no}",
             items=items,
         ), user, forwarding=True)
@@ -25745,6 +25748,11 @@ async def acknowledgements_for_requester(db: AsyncSession, user, *, search: str 
     if position_id is not None:
         mine = and_(mine, or_(Indent.position_id == position_id,
                               Indent.position_id.is_(None)))
+    # Raised for a reporting position (2026-12-08): the raiser, in the hat they raised
+    # it in, and whoever holds that position now (`indents.can_receive` decides who
+    # may press; this decides who sees the delivery coming).
+    from app.modules.indents import raise_for as _raise_for
+    mine = or_(mine, _raise_for.raised_for_condition(Indent, user))
     # The raiser, or (for an STR) whoever holds the shelf it is bound for: the
     # receiving storekeeper sees an incoming transfer the moment it leaves the gate
     # (2026-10-29). Same predicate the sign-off checks (`indents._receives_str`).
@@ -25807,9 +25815,42 @@ async def acknowledgements_for_requester(db: AsyncSession, user, *, search: str 
                 o.from_warehouse_name for o in orders if o.from_warehouse_name))
             row["to_warehouse_name"] = next(
                 (o.to_warehouse_name for o in orders if o.to_warehouse_name), None)
+    await _decorate_acknowledgement_state(db, rows, indents, user)
     if only_actionable:
-        rows = [row for row in rows if row["can_acknowledge"]]
+        # "Needs me": something to acknowledge, or an acknowledgement of mine waiting
+        # on MY next press (returned, or approved and not yet confirmed).
+        rows = [row for row in rows if row["can_acknowledge"] or _ack_needs_me(row)]
     return rows
+
+
+def _ack_needs_me(row: dict) -> bool:
+    ack = row.get("open_acknowledgement") or {}
+    return bool(ack.get("can_confirm") or ack.get("can_resubmit"))
+
+
+async def _decorate_acknowledgement_state(db: AsyncSession, rows: list[dict],
+                                          indents, user) -> None:
+    """Each row's acknowledgement in flight, and who it is for (2026-12-08).
+
+    ONE query for the whole list. While an acknowledgement is open the row cannot be
+    acknowledged again — `can_acknowledge` goes False, which is what takes the button
+    off the screen; the server refuses a second one regardless."""
+    from app.modules.indents import acknowledgement_docs
+
+    open_by_indent = await acknowledgement_docs.open_for_indents(
+        db, [row["indent_id"] for row in rows])
+    by_id = {indent.id: indent for indent in indents}
+    for row in rows:
+        indent = by_id.get(row["indent_id"])
+        if indent is not None:
+            row["requested_by_name"] = indent.requested_by_name
+            row["raised_for_position_name"] = indent.raised_for_position_name
+            row["raised_for_employee_name"] = indent.raised_for_employee_name
+        ack = open_by_indent.get(row["indent_id"])
+        row["open_acknowledgement"] = (
+            acknowledgement_docs.summary(ack, user) if ack is not None else None)
+        if ack is not None:
+            row["can_acknowledge"] = False
 
 
 async def indent_fulfilment(db: AsyncSession, indent_id: int) -> list[dict]:
@@ -27308,7 +27349,10 @@ async def indent_issue_source(
     from app.platform.hcm.models import HcmEmployee
 
     indent = await _get(db, Indent, indent_id, "Indent")
-    requested_by_id = getattr(indent, "requested_by_id", None)
+    # The person the goods are for: the holder of the position an indent was raised for
+    # (2026-12-08), else the raiser.
+    requested_by_id = (getattr(indent, "raised_for_employee_id", None)
+                       or getattr(indent, "requested_by_id", None))
     requested_by = await db.get(HcmEmployee, requested_by_id) if requested_by_id else None
     from app.modules.inventory.models import Stock
     rows = (await db.execute(
@@ -27512,7 +27556,8 @@ async def picking_issue_source(db: AsyncSession, picking_id: int) -> dict:
     )
     indent_id = picking.ref_id if picking.ref_type == "INDENT" else None
     indent = await db.get(Indent, indent_id) if indent_id else None
-    requested_by_id = getattr(indent, "requested_by_id", None) if indent else None
+    requested_by_id = ((getattr(indent, "raised_for_employee_id", None)
+                        or getattr(indent, "requested_by_id", None)) if indent else None)
     requested_by = await db.get(HcmEmployee, requested_by_id) if requested_by_id else None
 
     reservations = []

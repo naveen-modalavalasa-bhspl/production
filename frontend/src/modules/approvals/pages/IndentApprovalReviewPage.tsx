@@ -531,7 +531,16 @@ export function IndentApprovalReviewPage({ indentId: suppliedIndentId }: { inden
           against, on one strip instead of a paragraph of definition lists. */}
       <Card className="p-4 sm:p-5">
         <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <Fact icon={User} label="Requested by">{indent.data.requested_by_name ?? "—"}</Fact>
+          <Fact icon={User} label="Requested by">
+            {indent.data.requested_by_name ?? "—"}
+            {indent.data.raised_for_position_name && (
+              <span className="block text-xs font-normal text-muted">
+                {indent.data.raised_by_position_name ? `${indent.data.raised_by_position_name} · ` : ""}
+                for {indent.data.raised_for_position_name}
+                {` (${indent.data.raised_for_employee_name ?? "vacant"})`}
+              </span>
+            )}
+          </Fact>
           <Fact icon={Building2} label="Department">{indent.data.department_name ?? "—"}</Fact>
           <Fact icon={CalendarDays} label="Raised on">{fmtDate(indent.data.created_at)}</Fact>
           {/* When the goods are needed decides whether this is urgent, so it is read

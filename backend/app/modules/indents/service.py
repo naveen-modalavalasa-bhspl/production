@@ -242,6 +242,25 @@ async def vehicle_options(db: AsyncSession, search: str | None = None) -> list[d
     return [{"id": row[0], "code": row[1], "name": row[1]} for row in rows]
 
 
+async def _office_vehicle(db: AsyncSession, office_name: str | None) -> tuple:
+    """(id, registration) of the vehicle an office name ends in. The number is kept even
+    when the register does not hold it — it is what the office says its vehicle is."""
+    number = raise_for.vehicle_from_office(office_name)
+    if not number:
+        return None, None
+    try:
+        # A savepoint, so a register that is not there costs nothing but the lookup.
+        async with db.begin_nested():
+            row = (await db.execute(text(
+                f"{_VEHICLE_SELECT} WHERE REPLACE(REPLACE(UPPER(vehicle_number), '-', ''), "
+                "' ', '') = :number LIMIT 1"),
+                {"number": raise_for.comparable_vehicle(number)})).first()
+    except Exception:  # noqa: BLE001 — another team's table; it may not exist yet
+        logger.warning("trn_vehicles is not available; keeping vehicle %s by number", number)
+        return None, number
+    return (row[0], row[1]) if row else (None, number)
+
+
 async def _resolve_vehicle(db: AsyncSession, vehicle_id: int | None) -> tuple:
     """(id, registration number) for the snapshot, or (None, None).
 
@@ -425,6 +444,10 @@ async def create_indent(db: AsyncSession, data: IndentCreate, user) -> Indent:
     source = (await _resolve_str_source(db, getattr(data, "source_warehouse_id", None))
               if indent_type == IndentType.STR.value else None)
     context = await _requester_context(db, subject)
+    if target is not None and vehicle_id is None:
+        # Raised for a post below (2026-12-09): its vehicle is the POST's, read off its
+        # office exactly as one's own is, and found in the register when it is there.
+        vehicle_id, vehicle_number = await _office_vehicle(db, context.get("office_name"))
     if source is not None:
         await assert_str_source_fits(db, source, await _draft_str_destination(db, context))
     # Whose paper it is on (2026-11-09): what HCM fixes for the raiser, else what the
@@ -543,6 +566,12 @@ def _workflow_context_for_indent(indent: Indent) -> dict:
         "requester_position_id": indent.position_id,
         "requester_position_name": indent.position_name,
         "total_quantity": float(indent.total_qty or 0),
+        # Raised for a post below the raiser (2026-12-09): approval starts ABOVE the
+        # raiser, and the submit row names the raiser's own post, not the target's.
+        **({engine.RAISED_BY_POSITION_KEY: indent.raised_by_position_id,
+            engine.SUBMITTER_POSITION_NAME_KEY: indent.raised_by_position_name}
+           if getattr(indent, "raised_for_position_id", None)
+           and getattr(indent, "raised_by_position_id", None) else {}),
     }
 
 
@@ -3387,6 +3416,13 @@ async def _workflow_rows(db: AsyncSession, indent_id: int) -> tuple[Instance | N
     return instance, actions, pending
 
 
+
+def _raiser_post(indent) -> str | None:
+    """The post the person who RAISED it holds. On an indent raised for a reportee
+    `position_name` is the target's post, and printing it beside the raiser's name
+    read as "the DM, store keeper of the LIP" (2026-12-09)."""
+    return getattr(indent, "raised_by_position_name", None) or indent.position_name
+
 def _submitted_action(actions: list[Action]) -> Action | None:
     return next((a for a in actions if a.action == ApprovalAction.SUBMITTED.value), None)
 
@@ -3425,7 +3461,7 @@ def _journey_history(
         "title": "Draft created",
         "description": f"{indent.indent_no} created",
         "actor_name": indent.requested_by_name,
-        "position_name": indent.position_name,
+        "position_name": _raiser_post(indent),
         "timestamp": indent.created_at,
         "comments": indent.remarks,
         "stage_type": "draft",
@@ -3446,6 +3482,10 @@ def _journey_history(
         elif action.action == ApprovalAction.RETURNED.value:
             title = "Request returned"
             event_type = "RETURNED"
+        elif action.action == ApprovalAction.SKIPPED.value and indent.raised_for_position_id:
+            # A level passed over because the raiser outranks it (raise-for).
+            title = "Level not asked"
+            event_type = "SKIPPED"
         else:
             continue
         add({
@@ -4763,7 +4803,7 @@ async def indent_journey(db: AsyncSession, indent_id: int, user) -> dict:
         "title": "Draft created",
         "status": "APPROVED" if submitted else "PENDING",
         "approver_name": indent.requested_by_name,
-        "position_name": indent.position_name,
+        "position_name": _raiser_post(indent),
         "timestamp": _utc_datetime(indent.created_at),
         "comments": indent.remarks,
         "duration_seconds": _duration_seconds(
@@ -5451,7 +5491,7 @@ async def indent_journey(db: AsyncSession, indent_id: int, user) -> dict:
         "indent_no": indent.indent_no,
         "status": indent.status,
         "requested_by_name": indent.requested_by_name,
-        "requested_by_position": indent.position_name,
+        "requested_by_position": _raiser_post(indent),
         "created_at": _utc_datetime(indent.created_at),
         "current_stage": current_stage,
         "current_stage_message": current_stage,

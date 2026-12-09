@@ -245,6 +245,23 @@ visibility functions). **Who may receive** (`raise_for.can_receive`, used by ack
 the receipt-photo routes): the raiser, or the post's holder; while it is vacant, the raiser
 alone. The issued-to on the warehouse side defaults to the holder.
 
+**Who signs, when it is raised for someone (2026-12-09).** Approval starts ABOVE THE
+RAISER, never at the target: a DM raising for an LIP under an OE goes straight to the RM.
+`ladder._on_behalf_floor` (context `raised_by_position_id`, only when the raiser is a
+verified ancestor of the target) marks every level up to and including the raiser as
+decided; the engine writes one SKIPPED `wf_actions` row per level ("Not asked" /
+"Decided by raising it"), shown as "Level not asked" in the journey history. **A level
+in the line nobody can sign (empty, inactive, raiser only) moves to the next level —
+never filled from a peer on another line**; `_add_offline_rungs` only fills ranks absent
+from the line altogether. The raiser is NEVER the holder of the post they raise for
+(`holder_of(exclude_employee_id=)` — HCM lists a DM on an LIP post as an additional
+charge; that post reads vacant, the raiser receives). Office, delivery point, vehicle
+(parsed off the END of the post's office name, `raise_for.vehicle_from_office`, matched
+in `trn_vehicles`) and SAC all come from the POST'S office, never the raiser's. Screens:
+the form shows the target's vehicle/SAC read-only and `OnBehalfRoute` (the line from the
+post up to you, and where approval starts); the journey, detail, approval and print
+pages name the raiser's own post (`raised_by_position_name`), never the target's.
+
 **The acknowledgement document** (`indents/acknowledgement_docs.py`, `ind_acknowledgements`
 + `_items`, `DocType.INDENT_ACKNOWLEDGEMENT`, series `indent_acknowledgement` / `ACK`).
 `acknowledge_receipt` now SUBMITS one: `check_receipt` validates with no writes, the

@@ -736,6 +736,12 @@ export interface RaiseForOption {
   office_name?: string | null;
   department_name?: string | null;
   delivery_point?: RaiseForPoint | null;
+  /** The bottom rung runs a vehicle and carries a service area code. */
+  needs_vehicle_and_sac?: boolean | null;
+  office_sac?: string | null;
+  vehicle_number?: string | null;
+  /** HCM also lists the raiser on this post; it reads as vacant. */
+  also_held_by_you?: boolean;
 }
 
 export interface RaiseForOptions {

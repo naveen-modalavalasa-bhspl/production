@@ -29,6 +29,7 @@ from the RAISER's own rank, and raising one for somebody else would need its own
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -55,6 +56,24 @@ NO_PERMISSION = ("Your job profile does not allow raising indents for other posi
                  "to yours” on Settings > Job Profiles.")
 NO_STR = ("A stock transfer request is raised by the point that needs the stock. "
           "Raise it from that position, or raise an ordinary indent for it.")
+
+
+#: A registration number at the END of an office name — "AP-104-MMU-Badangi-AP39UH4792".
+#: An LIP's vehicle is carried that way in HCM; the indent form reads it with the same
+#: pattern (`displayFormat.splitDeliveryOffice`).
+_VEHICLE_AT_END = re.compile(
+    r"(?:^|[\s,\u2013\u2014-])([a-z]{2}\s*-?\s*\d{1,2}\s*-?\s*[a-z]{1,3}\s*-?\s*\d{4})\s*$",
+    re.IGNORECASE)
+
+
+def vehicle_from_office(office_name: str | None) -> str | None:
+    """The vehicle registration an office name ends in, or None."""
+    match = _VEHICLE_AT_END.search((office_name or "").strip())
+    return re.sub(r"\s+", "", match.group(1)) if match else None
+
+
+def comparable_vehicle(value: str | None) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", value or "").upper()
 
 
 @dataclass(frozen=True)
@@ -113,12 +132,22 @@ async def reporting_position_ids(db: AsyncSession, user) -> set[int]:
     return set(cache[root])
 
 
-async def _holders(db: AsyncSession, position_ids) -> dict[int, tuple[int, str, str | None]]:
-    """{position id: (employee id, name, code)} — the primary active holder of each."""
+async def _holders(db: AsyncSession, position_ids, *,
+                   exclude_employee_id: int | None = None,
+                   ) -> dict[int, tuple[int, str, str | None]]:
+    """{position id: (employee id, name, code)} — the primary active holder of each.
+
+    `exclude_employee_id` leaves the RAISER out (2026-12-09). HCM can list a District
+    Manager against a store keeper's post as well (additional charge); counted as its
+    holder, he became the indent's receiver, its office and SAC were his, and the real
+    store keeper never saw it. The person raising FOR a post is never its holder: a post
+    only he is listed on is vacant, which the vacant-post rule already covers — he
+    receives it himself.
+    """
     ids = list(position_ids)
     if not ids:
         return {}
-    rows = (await db.execute(
+    query = (
         select(HcmPositionAssignment.position_id, HcmEmployee.id,
                HcmEmployee.full_name, HcmEmployee.emp_code)
         .join(HcmEmployee, HcmEmployee.id == HcmPositionAssignment.employee_id)
@@ -126,18 +155,22 @@ async def _holders(db: AsyncSession, position_ids) -> dict[int, tuple[int, str, 
                HcmPositionAssignment.is_active.is_(True),
                HcmEmployee.is_active.is_(True))
         .order_by(HcmPositionAssignment.is_primary.desc(), HcmPositionAssignment.id)
-    )).all()
+    )
+    if exclude_employee_id is not None:
+        query = query.where(HcmEmployee.id != exclude_employee_id)
+    rows = (await db.execute(query)).all()
     out: dict[int, tuple[int, str, str | None]] = {}
     for position_id, employee_id, name, code in rows:
         out.setdefault(position_id, (employee_id, name, code))
     return out
 
 
-async def holder_of(db: AsyncSession, position_id: int | None) -> int | None:
+async def holder_of(db: AsyncSession, position_id: int | None, *,
+                    exclude_employee_id: int | None = None) -> int | None:
     """The employee holding this position now, or None when it is vacant."""
     if position_id is None:
         return None
-    found = await _holders(db, [position_id])
+    found = await _holders(db, [position_id], exclude_employee_id=exclude_employee_id)
     return found[position_id][0] if position_id in found else None
 
 
@@ -201,12 +234,24 @@ async def options(db: AsyncSession, user, *, search: str | None = None) -> dict:
         select(HcmPosition).where(HcmPosition.id.in_(ids or [0]))
     )).scalars().all())
     by_id = {p.id: p for p in positions}
-    holders = await _holders(db, ids)
+    holders = {
+        **await _holders(db, [i for i in ids if i != own_id], exclude_employee_id=user.id),
+        **({own_id: (user.id, getattr(user, "full_name", None),
+                     getattr(user, "emp_code", None))} if own_id is not None else {}),
+    }
+    also_mine = await _also_held_by(db, [i for i in ids if i != own_id], user.id)
     points = await _delivery_points(db, positions)
     office_ids = {p.office_id for p in positions if p.office_id}
-    offices = dict((await db.execute(
-        select(HcmOffice.id, HcmOffice.name).where(HcmOffice.id.in_(office_ids or {0}))
-    )).all())
+    office_rows = (await db.execute(
+        select(HcmOffice.id, HcmOffice.name, HcmOffice.raw)
+        .where(HcmOffice.id.in_(office_ids or {0}))
+    )).all()
+    offices = {oid: name for oid, name, _raw in office_rows}
+    from app.platform.hcm import mappers
+    office_sacs = {oid: mappers.office_sac(raw) for oid, _name, raw in office_rows}
+    from app.modules.inventory.enums import LocationTier
+    from app.modules.inventory.locations import tier_of
+    bottom = max(LocationTier)
     department_ids = {p.department_id for p in positions if p.department_id}
     departments = dict((await db.execute(
         select(HcmDepartment.id, HcmDepartment.name)
@@ -236,6 +281,16 @@ async def options(db: AsyncSession, user, *, search: str | None = None) -> dict:
             "office_name": offices.get(position.office_id),
             "department_name": departments.get(position.department_id),
             "delivery_point": points.get(position_id),
+            # What the form asks for this post (2026-12-09): the bottom rung runs a
+            # vehicle and carries a service area code, so they are shown whoever raises
+            # it. The vehicle rides at the end of the office name, read on screen by the
+            # same rule as one's own indent.
+            "needs_vehicle_and_sac": (
+                None if points.get(position_id) is None
+                else tier_of(points[position_id]["warehouse_type"]) == bottom),
+            "office_sac": office_sacs.get(position.office_id),
+            "vehicle_number": vehicle_from_office(offices.get(position.office_id)),
+            "also_held_by_you": position_id in also_mine,
         }
         if needle and not position_id == own_id and needle not in " ".join(
                 str(v or "") for v in (
@@ -261,8 +316,12 @@ async def subject_for(db: AsyncSession, user, position_id: int,
     """
     position = await db.get(HcmPosition, position_id)
     employee = await db.get(HcmEmployee, holder[0]) if holder else None
-    office_id = (getattr(employee, "office_id", None) or position.office_id)
-    office_name = getattr(employee, "office_name", None)
+    # The POST's office first (2026-12-09): the indent is for the post, and its SAC,
+    # vehicle and delivery belong to where the post sits. The holder's own record is
+    # only the fallback for a post HCM left without an office.
+    office_id = (position.office_id or getattr(employee, "office_id", None))
+    office_name = (getattr(employee, "office_name", None)
+                   if office_id == getattr(employee, "office_id", None) else None)
     if office_name is None and office_id is not None:
         office = await db.get(HcmOffice, office_id)
         office_name = office.name if office else None
@@ -303,7 +362,8 @@ async def resolve(db: AsyncSession, user, position_id: int | None, *,
         raise ValidationError(f"Unknown or inactive position: {position_id}")
     if position_id not in await reporting_position_ids(db, user):
         raise PermissionError_(NOT_UNDER_YOU.format(name=position.name))
-    holder = (await _holders(db, [position_id])).get(position_id)
+    holder = (await _holders(db, [position_id], exclude_employee_id=user.id)
+              ).get(position_id)
     own = await db.get(HcmPosition, own_id) if own_id is not None else None
     return Target(
         position_id=position_id,
@@ -321,8 +381,24 @@ async def subject_of_indent(db: AsyncSession, indent, user):
     position_id = getattr(indent, "raised_for_position_id", None)
     if position_id is None:
         return user
-    holder = (await _holders(db, [position_id])).get(position_id)
+    holder = (await _holders(db, [position_id],
+                             exclude_employee_id=getattr(indent, "requested_by_id", None))
+              ).get(position_id)
     return await subject_for(db, user, position_id, holder)
+
+
+async def _also_held_by(db: AsyncSession, position_ids, employee_id: int) -> set[int]:
+    """The posts in this list HCM ALSO lists the raiser against (additional charge),
+    so the picker can say why such a post reads as vacant."""
+    ids = list(position_ids)
+    if not ids:
+        return set()
+    return set((await db.execute(
+        select(HcmPositionAssignment.position_id)
+        .where(HcmPositionAssignment.position_id.in_(ids),
+               HcmPositionAssignment.employee_id == employee_id,
+               HcmPositionAssignment.is_active.is_(True))
+    )).scalars().all())
 
 
 def stamp(indent, target: Target | None, user) -> None:
@@ -366,6 +442,6 @@ async def can_receive(db: AsyncSession, indent, user) -> bool | None:
         return None
     if indent.requested_by_id == user.id:
         return True
-    holder = await holder_of(db, position_id)
+    holder = await holder_of(db, position_id, exclude_employee_id=indent.requested_by_id)
     return holder is not None and holder == user.id
 

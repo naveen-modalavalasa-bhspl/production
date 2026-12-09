@@ -101,7 +101,13 @@ export function IndentPrintPage() {
       ]}
       metadata={[
         { label: "Requested by", value: dash(indent.requested_by_name) },
-        { label: "Position", value: dash(indent.position_name) },
+        { label: "Position", value: dash(indent.raised_by_position_name ?? indent.position_name) },
+        ...(indent.raised_for_position_name
+          ? [{
+            label: "Raised for",
+            value: `${indent.raised_for_position_name} · ${indent.raised_for_employee_name ?? "vacant"}`,
+          }]
+          : []),
         { label: "Department", value: dash(indent.department_name) },
         { label: "Region / Location", value: dash(indent.region_name) },
         { label: "Raised By", value: dash(indent.project_name) },

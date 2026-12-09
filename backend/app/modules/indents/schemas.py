@@ -706,6 +706,13 @@ class RaiseForOption(BaseModel):
     office_name: str | None = None
     department_name: str | None = None
     delivery_point: RaiseForPoint | None = None
+    #: The bottom rung runs a vehicle and carries a service area code (2026-12-09).
+    needs_vehicle_and_sac: bool | None = None
+    office_sac: str | None = None
+    vehicle_number: str | None = None
+    #: HCM also lists the raiser against this post (additional charge). It reads as
+    #: vacant, so the raiser receives the goods.
+    also_held_by_you: bool = False
 
 
 class RaiseForOptionsOut(BaseModel):

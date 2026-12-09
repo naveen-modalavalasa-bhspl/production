@@ -75,3 +75,39 @@ export function raisedForPhrase(row: {
     ? `${row.raised_for_position_name} · ${row.raised_for_employee_name}`
     : `${row.raised_for_position_name} · vacant`;
 }
+
+/**
+ * The posts from the one raised for, up the reporting line, to the raiser's own —
+ * e.g. Store Keeper → OE → You. Every one of them is passed over by the approval
+ * (2026-12-09): the raiser outranks them and decided by raising it, so approval
+ * starts at the level ABOVE the last entry. Empty when the line cannot be followed.
+ */
+export function lineToYou(options: RaiseForOption[], targetId: number): RaiseForOption[] {
+  const byId = new Map(options.map((o) => [o.position_id, o]));
+  const out: RaiseForOption[] = [];
+  let at = byId.get(targetId);
+  const seen = new Set<number>();
+  while (at && !seen.has(at.position_id)) {
+    seen.add(at.position_id);
+    out.push(at);
+    if (at.is_self) return out;
+    at = at.reports_to_position_id != null ? byId.get(at.reports_to_position_id) : undefined;
+  }
+  return [];
+}
+
+/** The sentence under the route: how many levels are skipped, and where it goes. */
+export function routeSentence(line: RaiseForOption[]): string {
+  const between = Math.max(line.length - 2, 0);
+  if (line.length < 2) return "Approval starts with the level above you.";
+  return between === 0
+    ? "It reports straight to you, so approval starts with the level above you."
+    : `The ${between === 1 ? "level" : `${between} levels`} in between ${between === 1 ? "is" : "are"} not asked — you outrank ${between === 1 ? "it" : "them"} and decided by raising it. Approval starts with the level above you.`;
+}
+
+/** What the receiver line says for a post the raiser is also listed on. */
+export function alsoHeldNote(option: RaiseForOption): string | null {
+  return option.also_held_by_you
+    ? "HCM also lists you on this post, so it counts as vacant: you receive the goods."
+    : null;
+}

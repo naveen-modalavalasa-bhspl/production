@@ -195,6 +195,10 @@ class ApprovalIndentOut(BaseModel):
     priority: str
     requested_by_name: str | None = None
     position_name: str | None = None
+    # Raise-for: the raiser's own post, and the post it was raised for.
+    raised_by_position_name: str | None = None
+    raised_for_position_name: str | None = None
+    raised_for_employee_name: str | None = None
     department_name: str | None = None
     office_name: str | None = None
     indent_type: str | None = None

@@ -291,6 +291,10 @@ export interface ApprovalIndent {
   priority: string;
   requested_by_name?: string | null;
   position_name?: string | null;
+  /** Raise-for: the raiser's own post, and the post it was raised for. */
+  raised_by_position_name?: string | null;
+  raised_for_position_name?: string | null;
+  raised_for_employee_name?: string | null;
   department_name?: string | null;
   office_name?: string | null;
   current_stage_name?: string | null;

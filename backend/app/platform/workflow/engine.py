@@ -57,6 +57,11 @@ CORRECTION_KEY = "_correction"
 #: call — or the module would lose track of its own approval. Absent from the context
 #: (every caller but returns) the ladder is the document's own, exactly as before.
 LADDER_DOC_TYPE_KEY = "ladder_doc_type"
+#: The hat the person submitting wore, where it differs from the post the document is
+#: for (an indent raised on behalf of a post below them).
+SUBMITTER_POSITION_NAME_KEY = "submitter_position_name"
+#: The raiser's post, for a document raised on behalf of a post below it.
+RAISED_BY_POSITION_KEY = ladder.RAISED_BY_POSITION_KEY
 
 
 def _ladder_doc_type(doc_type: str, context: dict | None) -> str:
@@ -705,8 +710,12 @@ async def _resolve_ladder_chain(db, wf, stages, context: dict, user,
     independent_fallback = ""
     # Rule 4: a raiser who is at the end of the chain (or the top of the hierarchy) has
     # no one above them — the document is theirs, so it is NOT sent to a stand-in.
+    # On behalf of a post below the raiser, "is the raiser the end" is asked of the
+    # RAISER's post: the levels below him were passed over, not left unfilled.
+    raiser_position_id = (await ladder._on_behalf_floor(db, requester_position_id, context)
+                          or requester_position_id)
     if (not chain and policy == ladder.POLICY_INDEPENDENT
-            and await ladder.raiser_is_final(db, stages, requester_position_id)):
+            and await ladder.raiser_is_final(db, stages, raiser_position_id)):
         return chain, independent_fallback
     if not chain and policy == ladder.POLICY_INDEPENDENT:
         chain = await ladder.fallback_chain(db, fallback_position_id, user.id)
@@ -753,7 +762,10 @@ async def _start_ladder(db, wf, stages, doc_type: str, doc_id: int, context: dic
     # can answer this itself and any future doc type gets it without knowing to ask.
     # A caller that DOES pass a name still wins — an indent snapshots the position the
     # raiser held at submit, which is the truer answer once somebody moves posts.
-    submitted_position = context.get("requester_position_name")
+    # Raised on behalf of somebody else: the submit row names the hat the RAISER wore,
+    # never the post the document is for (2026-12-09).
+    submitted_position = (context.get(SUBMITTER_POSITION_NAME_KEY)
+                          or context.get("requester_position_name"))
     if not submitted_position:
         submitted_position = await _position_name(
             db, context.get("requester_position_id")
@@ -764,6 +776,14 @@ async def _start_ladder(db, wf, stages, doc_type: str, doc_id: int, context: dic
         actor_position=submitted_position,
         action=ApprovalAction.SUBMITTED.value,
     ))
+    for level in context.get(ladder.ON_BEHALF_SKIPPED_KEY) or []:
+        db.add(Action(
+            instance_id=instance.id, stage_sequence=0,
+            stage_name=level.get("role_name"), actor_id=None,
+            action=ApprovalAction.SKIPPED.value,
+            **_on_behalf_row_fields(level, user.full_name, submitted_position,
+                                    context.get("requester_position_name")),
+        ))
     await db.flush()
 
     if independent_fallback:
@@ -855,6 +875,26 @@ async def _start_resolved(db, doc_type: str, doc_id: int, chain: list[dict],
 
 SKIPPED_BELOW_RAISER_REASON = ("the person who raised this document holds a later "
                                "step in this chain")
+
+
+def _on_behalf_row_fields(level: dict, raiser_name: str | None,
+                          raiser_role: str | None, for_post: str | None) -> dict:
+    """The trail row for a level passed over because the document was raised on
+    behalf of a post below the raiser (2026-12-09). The raiser's own level says it was
+    his; the others name who sat there and why they were not asked."""
+    role = level.get("position_name") or level.get("role_name")
+    names = ", ".join(n for n in (level.get("approver_names") or []) if n)
+    by = f"{raiser_name} ({raiser_role})" if raiser_name and raiser_role else (
+        raiser_name or "the raiser")
+    target = f" for {for_post}" if for_post else ""
+    if level.get("is_raiser"):
+        comment = f"Decided by raising it: {by} raised this{target}"
+    else:
+        comment = (f"Not asked: {by} raised this{target}, which reports to them, "
+                   "so the levels under them are already decided")
+    who = f"{names} ({role})" if names and role else (names or role or "Vacant")
+    return {"actor_name": who[:200], "actor_position": "Automatic routing",
+            "comments": comment[:500]}
 
 
 def _skipped_row_fields(link: dict, raiser_name: str | None,

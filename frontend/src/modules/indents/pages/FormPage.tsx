@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type WheelEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, LibraryBig, Plus, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Info, LibraryBig, Plus, Trash2 } from "lucide-react";
 import { CardBody, Skeleton } from "@heroui/react";
 import {
   PageHeader, Button, Card, DocumentNumberCard, Field, Input, Select, useToast,
@@ -19,6 +19,8 @@ import {
 import { ItemCombobox } from "../components/ItemCombobox";
 import { ChooseBomModal } from "../components/ChooseBomModal";
 import { RaiseForPicker } from "../components/RaiseForPicker";
+import { OnBehalfRoute } from "../components/OnBehalfRoute";
+import { alsoHeldNote } from "../components/raiseFor";
 import {
   INDENT_STATUS, INDENT_TYPE, INDENT_TYPE_OPTIONS, STR_HOME, indentBase,
 } from "../constants";
@@ -901,15 +903,32 @@ export function IndentFormPage() {
               </div>
             )}
             {raiseForTarget ? (
-              <div className="flex items-start gap-2 rounded-lg border border-dashed border-brand/30 bg-brand-050/40 px-3 py-2.5 text-xs text-body">
-                <span className="mt-0.5 rounded bg-brand/10 px-1.5 py-px text-[10px] font-bold uppercase text-brand">
-                  On behalf
-                </span>
-                <span>
-                  Delivery, vehicle, approvals and items allowed all follow{" "}
-                  <b className="font-semibold text-ink">{raiseForTarget.position_name}</b>, not your own post.
-                </span>
-              </div>
+              <>
+                {raiseForTarget.needs_vehicle_and_sac !== false ? (
+                  <>
+                    {/* Read-only: both belong to the office of the post it is for —
+                        the server reads them there too, never off the raiser. */}
+                    <Field label="Vehicle">
+                      <Input value={raiseForTarget.vehicle_number ?? "No vehicle on this post's office"} disabled />
+                    </Field>
+                    <Field label="Service area code (SAC)">
+                      <Input value={raiseForTarget.office_sac ?? "No service area code for this location"} disabled />
+                    </Field>
+                  </>
+                ) : (
+                  <p className="rounded-lg border border-dashed border-line bg-content2/50 px-3 py-2.5 text-xs text-muted">
+                    Delivered to {raiseForTarget.delivery_point?.warehouse_name ?? "this point"} — no vehicle or
+                    service area code is needed.
+                  </p>
+                )}
+                {alsoHeldNote(raiseForTarget) && (
+                  <p className="flex items-start gap-1.5 rounded-lg bg-warn-bg/60 px-3 py-2 text-xs text-body">
+                    <Info className="mt-px h-3.5 w-3.5 shrink-0 text-warn" aria-hidden />
+                    <span>{alsoHeldNote(raiseForTarget)}</span>
+                  </p>
+                )}
+                <OnBehalfRoute options={raiseFor.data?.items ?? []} targetId={raiseForTarget.position_id} />
+              </>
             ) : hideVehicleAndSac ? (
               <div className="flex items-start gap-2 rounded-lg border border-dashed border-line bg-content2/50 px-3 py-2.5 text-xs text-muted">
                 <span className="mt-0.5 rounded bg-brand/10 px-1.5 py-px text-[10px] font-bold uppercase text-brand">

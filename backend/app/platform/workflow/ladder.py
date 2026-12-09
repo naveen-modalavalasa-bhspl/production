@@ -1125,11 +1125,19 @@ async def resolve_chain(db: AsyncSession, stages: list[Stage],
         return []
     exclude_id = None if policy == POLICY_CREATOR_ALLOWED else requester_id
 
+    # Raised ON BEHALF of a post below the raiser (2026-12-09): every level from that
+    # post up to and including the raiser's own is already decided — he outranks them
+    # and decided by raising it — so the chain starts ABOVE him, whatever the
+    # self-approval policy. Only honoured when the raiser really is above it.
+    floor = await _on_behalf_floor(db, requester_position_id, (context or {}))
+    passed_over = (context or {}).setdefault(ON_BEHALF_SKIPPED_KEY, []) if floor else []
+
     chain: list[dict] = []
     matched: set[int] = set()
     seen: set[int] = {requester_position_id}
     position = await db.get(HcmPosition, requester_position_id)
     hops = 0
+    below_raiser = floor is not None
 
     while position is not None and position.parent_position_id and hops < MAX_CLIMB:
         hops += 1
@@ -1143,6 +1151,22 @@ async def resolve_chain(db: AsyncSession, stages: list[Stage],
         position_scope = enabled.get(parent.role_id)
         role_enabled = parent.role_id in enabled
         position_enabled = position_scope is None or parent.id in position_scope
+        if below_raiser:
+            if role_enabled and position_enabled:
+                matched.add(parent.role_id)
+                holders = (await _position_holders(db, parent.id, None)
+                           if parent.is_active else [])
+                passed_over.append({
+                    "position_id": parent.id, "position_name": parent.name,
+                    "role_id": parent.role_id,
+                    "role_name": parent.role_name or parent.job_name or parent.name,
+                    "approver_names": [h.full_name for h in holders],
+                    "is_raiser": parent.id == floor,
+                })
+            if parent.id == floor:
+                below_raiser = False
+            position = parent
+            continue
         if role_enabled and position_enabled:
             # The level is IN the raiser's own line, so it is settled here whether or
             # not anybody can sign it (2026-12-09). Counted as met BEFORE the holders
@@ -1175,10 +1199,44 @@ async def resolve_chain(db: AsyncSession, stages: list[Stage],
     # amount of climbing from a field post will ever reach it.
     missing = [role_id for role_id in enabled if role_id not in matched]
     if missing and allow_offline:
+        # On behalf of somebody below, "at or below the raiser" is measured from the
+        # RAISER's rank, not from the post the document is for.
         chain = await _add_offline_rungs(
             db, chain, missing, enabled, stages, exclude_id,
-            requester_position_id=requester_position_id)
+            requester_position_id=floor or requester_position_id)
     return dedupe_chain(chain)
+
+
+#: Context keys for a document raised on behalf of a post below the raiser.
+#: The caller sets RAISED_BY_POSITION_KEY; the resolution writes the levels it passed
+#: over under ON_BEHALF_SKIPPED_KEY so the engine can put them on the trail.
+RAISED_BY_POSITION_KEY = "raised_by_position_id"
+ON_BEHALF_SKIPPED_KEY = "_on_behalf_skipped"
+
+
+async def _on_behalf_floor(db: AsyncSession, requester_position_id: int | None,
+                           context: dict) -> int | None:
+    """The raiser's post when the document is for a post that reports to it, else None.
+
+    Checked by climbing, so a caller can never use the key to skip levels it does not
+    outrank: a raiser who is not above the post simply gets the ordinary chain.
+    """
+    raw = context.get(RAISED_BY_POSITION_KEY)
+    if not raw or requester_position_id is None or int(raw) == int(requester_position_id):
+        return None
+    floor = int(raw)
+    position = await db.get(HcmPosition, requester_position_id)
+    seen: set[int] = set()
+    for _ in range(MAX_CLIMB):
+        if position is None or not position.parent_position_id:
+            return None
+        if position.parent_position_id == floor:
+            return floor
+        if position.parent_position_id in seen:
+            return None
+        seen.add(position.parent_position_id)
+        position = await db.get(HcmPosition, position.parent_position_id)
+    return None
 
 
 async def offline_rung_resolution(

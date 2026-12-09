@@ -41,6 +41,10 @@ EXPECTED_INDENT_COLUMNS = {
     "project_id", "project_name", "vehicle_id", "vehicle_number",
     # A Stock Transfer Request's source point (2026-11-04).
     "source_warehouse_id", "source_warehouse_name", "source_warehouse_code",
+    # Raised for a reporting post (2026-12-08).
+    "raised_for_position_id", "raised_for_position_name",
+    "raised_for_employee_id", "raised_for_employee_name",
+    "raised_by_position_id", "raised_by_position_name",
     "consolidation_id",
     "bom_id", "bom_name", "status", "priority", "total_items", "total_qty",
     "approved_qty", "issued_qty", "ordered_qty", "estimated_value",

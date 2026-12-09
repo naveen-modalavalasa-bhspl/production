@@ -311,3 +311,133 @@ async def test_a_return_goes_to_the_submitter_who_resubmits_or_withdraws(db, rec
     assert detail["status"] == AckDocStatus.WITHDRAWN.value
     assert receipt == []
     assert (await acknowledgement_docs.open_for_indents(db, [indent.id])) == {}
+
+
+# --------------------------------------------------------------------------- #
+#  Approval starts ABOVE the raiser (2026-12-09)
+# --------------------------------------------------------------------------- #
+
+async def _indent_ladder(db, people, policy=None):
+    body = dict(project_id=PROJECT, doc_type=DocType.INDENT.value,
+                rungs=[{"position_role_id": rank, "name": RANKS[rank], "is_enabled": True,
+                        "conditions": []} for rank in (5, 4, 3)])
+    if policy:
+        body["self_approval_policy"] = policy
+    await ladder_config.save_ladder(db, LadderIn(**body), people[603])
+    await db.commit()
+
+
+async def _submitted_for_lip(db, monkeypatch, people, by=604, post=606):
+    _allow(monkeypatch)
+    item = await _item(db)
+    indent = await service.create_indent(db, IndentCreate(
+        raised_for_position_id=post, required_date=_due(),
+        items=[IndentItemIn(item_id=item.id, quantity=5)]), people[by])
+    await db.commit()
+    await service.submit_indent(db, indent.id, people[by])
+    await db.commit()
+    from sqlalchemy import select
+    from app.platform.workflow.models import Action, Instance
+    instance = (await db.execute(select(Instance).where(
+        Instance.doc_type == DocType.INDENT.value, Instance.doc_id == indent.id))).scalar_one()
+    actions = (await db.execute(select(Action).where(
+        Action.instance_id == instance.id).order_by(Action.id))).scalars().all()
+    return indent, instance, actions
+
+
+@pytest.mark.parametrize("policy", [None, "CREATOR_ALLOWED"])
+async def test_a_dm_raising_for_an_lip_goes_straight_to_the_rm(db, monkeypatch, policy):
+    """LIP Badangi → OE Kadiri → DM Anantapur (the raiser) → RM. The OE works under the
+    DM and the DM decided by raising it, so the RM is first — never the OE, and never
+    the DM of another district (DM Kurnool, 614)."""
+    people = await _org(db)
+    await _indent_ladder(db, people, policy)
+
+    indent, instance, actions = await _submitted_for_lip(db, monkeypatch, people)
+
+    assert instance.current_stage_name == "Regional Manager"
+    approvers = [i for link in instance.resolved_chain if isinstance(link, dict)
+                 for i in (link.get("approver_ids") or [])]
+    assert approvers == [603]
+    assert 605 not in approvers and 614 not in approvers and 604 not in approvers
+    submitted = next(a for a in actions if a.action == "SUBMITTED")
+    assert submitted.actor_id == 604 and submitted.actor_position == "DM Anantapur"
+    skipped = [a for a in actions if a.action == "SKIPPED"]
+    assert [a.stage_name for a in skipped] == ["OE", "District Manager"]
+    assert "Decided by raising it" in skipped[-1].comments
+    assert indent.status == "PENDING_APPROVAL"
+
+    # The journey names the raiser's own post, never the store keeper's, and lists
+    # the levels not asked in its history.
+    if policy is None:
+        journey = await service.indent_journey(db, indent.id, people[604])
+        assert journey["requested_by_name"] == indent.requested_by_name
+        assert journey["requested_by_position"] == "DM Anantapur"
+        draft = next(s for s in journey["stages"] if s["title"] == "Draft created")
+        assert draft["position_name"] == "DM Anantapur"
+
+
+async def test_raised_for_yourself_is_unchanged(db, monkeypatch):
+    """The OE raising his own indent still climbs from himself: DM, then RM."""
+    people = await _org(db)
+    await _indent_ladder(db, people)
+    item = await _item(db)
+    indent = await service.create_indent(db, IndentCreate(
+        required_date=_due(), items=[IndentItemIn(item_id=item.id, quantity=5)]),
+        people[605])
+    await db.commit()
+    await service.submit_indent(db, indent.id, people[605])
+    from sqlalchemy import select
+    from app.platform.workflow.models import Instance
+    instance = (await db.execute(select(Instance).where(
+        Instance.doc_id == indent.id))).scalar_one()
+    assert instance.current_stage_name == "District Manager"
+
+
+async def test_an_rm_raising_two_levels_down_with_nobody_above_is_approved(db, monkeypatch):
+    """The RM tops this ladder. Raising for the LIP two levels down, there is nobody left
+    to ask, so the indent is approved on submit — not sent to a stand-in."""
+    people = await _org(db)
+    await _indent_ladder(db, people)
+    monkeypatch.setattr(service, "_fulfil", AsyncMock())
+    indent, instance, _ = await _submitted_for_lip(db, monkeypatch, people, by=603)
+    assert instance.status == "APPROVED"
+    assert indent.status == "APPROVED"
+
+
+async def test_the_raiser_is_never_the_holder_of_the_post_he_raises_for(db, monkeypatch):
+    """HCM lists the DM against both LIP posts as well (additional charge). On the held
+    post the real store keeper is still its holder; the vacant post stays vacant — the
+    DM is not quietly made its receiver, and the post's own office decides."""
+    from app.platform.hcm.models import HcmOffice
+    people = await _org(db)
+    _allow(monkeypatch)
+    db.add(HcmOffice(id=77, name="AP-104-MMU-Mudigubba-AP39UH4792", is_active=True,
+                     raw={}, synced_at=utcnow()))
+    (await db.get(HcmPosition, 607)).office_id = 77
+    for aid, pid in ((9606, 606), (9607, 607)):
+        db.add(HcmPositionAssignment(id=aid, employee_id=604, position_id=pid,
+                                     is_active=True, is_primary=False, synced_at=utcnow()))
+    await db.commit()
+    item = await _item(db)
+
+    held = await service.create_indent(db, IndentCreate(
+        raised_for_position_id=606, required_date=_due(),
+        items=[IndentItemIn(item_id=item.id, quantity=5)]), people[604])
+    vacant = await service.create_indent(db, IndentCreate(
+        raised_for_position_id=607, required_date=_due(),
+        items=[IndentItemIn(item_id=item.id, quantity=5)]), people[604])
+
+    assert held.raised_for_employee_id == 606
+    assert vacant.raised_for_employee_id is None
+    assert vacant.office_id == 77                         # the post's office, not the DM's
+    assert vacant.vehicle_number == "AP39UH4792"          # the post's vehicle, off its office
+    assert held.vehicle_number is None                    # an office with no vehicle in it
+    assert await service.can_receive(db, vacant, people[604])
+
+    options = {o["position_id"]: o for o in
+               (await raise_for.options(db, people[604]))["items"]}
+    assert options[606]["holder_id"] == 606 and options[606]["also_held_by_you"]
+    assert options[607]["is_vacant"] and options[607]["also_held_by_you"]
+    assert options[607]["vehicle_number"] == "AP39UH4792"
+    assert options[604]["is_self"] and options[604]["holder_id"] == 604

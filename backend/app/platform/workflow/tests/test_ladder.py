@@ -907,3 +907,48 @@ async def test_only_the_owner_can_send_it_back_and_only_to_an_offered_step(db):
     state = await engine.get_correction_state(db, "INDENT", 84)
     assert state["correction_owner_employee_id"] == holders[604].id   # unchanged
 
+
+
+async def test_an_empty_level_moves_to_the_next_and_never_borrows_a_peer(db):
+    """Branch 1's Regional Manager seat is vacant and branch 2 has one. The indent
+    goes straight to the SPH: a level with nobody on it is skipped, never filled with
+    the same rank from another line (2026-12-09)."""
+    holders = await _org(db, with_second_branch=True)
+    await db.delete(await db.get(HcmPositionAssignment, 603))
+    await db.flush()
+    await _save(db, holders[601], off={"OE", "District Manager"})
+
+    instance = await engine.start(db, "INDENT", 11,
+                                  {"requester_position_id": 606}, holders[606])
+
+    assert _chain_ranks(instance) == ["SPH", "COO"]
+    assert all(613 not in (link.get("approver_ids") or [])
+               for link in instance.resolved_chain if isinstance(link, dict))
+
+
+async def test_a_level_only_the_raiser_holds_is_skipped_not_borrowed(db):
+    """The DM raises for the pilot under him. His own level would be him, which the
+    ladder does not allow, so it is empty — and the next level signs, not the DM of
+    the other branch."""
+    holders = await _org(db, with_second_branch=True)
+    await _save(db, holders[601], off={"COO"})
+
+    instance = await engine.start(db, "INDENT", 12,
+                                  {"requester_position_id": 606}, holders[604])
+
+    ids = [i for link in instance.resolved_chain if isinstance(link, dict)
+           for i in (link.get("approver_ids") or [])]
+    assert 614 not in ids and 604 not in ids
+    assert _chain_ranks(instance)[-2:] == ["Regional Manager", "SPH"]
+
+
+async def test_an_inactive_post_in_the_line_is_skipped(db):
+    holders = await _org(db, with_second_branch=True)
+    (await db.get(HcmPosition, 603)).is_active = False
+    await db.flush()
+    await _save(db, holders[601], off={"OE", "District Manager"})
+
+    instance = await engine.start(db, "INDENT", 13,
+                                  {"requester_position_id": 606}, holders[606])
+
+    assert _chain_ranks(instance) == ["SPH", "COO"]

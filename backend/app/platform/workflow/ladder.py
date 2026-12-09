@@ -1143,12 +1143,19 @@ async def resolve_chain(db: AsyncSession, stages: list[Stage],
         position_scope = enabled.get(parent.role_id)
         role_enabled = parent.role_id in enabled
         position_enabled = position_scope is None or parent.id in position_scope
-        if role_enabled and position_enabled and parent.is_active:
-            holders = await _position_holders(db, parent.id, exclude_id)
+        if role_enabled and position_enabled:
+            # The level is IN the raiser's own line, so it is settled here whether or
+            # not anybody can sign it (2026-12-09). Counted as met BEFORE the holders
+            # are read: a vacant seat, or one only the raiser holds, is skipped and the
+            # document moves to the next level. Counting it only when filled sent the
+            # rank to `_add_offline_rungs`, which picked a peer of that rank from
+            # ANOTHER line — a DM from a different district on a Hindupur indent.
+            matched.add(parent.role_id)
+            holders = (await _position_holders(db, parent.id, exclude_id)
+                       if parent.is_active else [])
             # A rung nobody fills is skipped rather than held: a vacant seat must not
             # strand the document. Delegation covers the named-stand-in case.
             if holders:
-                matched.add(parent.role_id)
                 chain.append({
                     "sequence": len(chain) + 1,
                     "position_id": parent.id,

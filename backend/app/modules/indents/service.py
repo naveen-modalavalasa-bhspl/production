@@ -1577,6 +1577,9 @@ async def _get_indent_for_journey(db: AsyncSession, indent_id: int, user) -> Ind
             Indent.requested_by_name,
             Indent.position_id,
             Indent.position_name,
+            # Raise-for: the journey names the raiser's own post (`_raiser_post`).
+            Indent.raised_for_position_id,
+            Indent.raised_by_position_name,
             Indent.created_at,
             Indent.approved_at,
             Indent.remarks,
